@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""Fábrica de figurinhas do WhatsApp.
+
+Rode:  ./abrir.command   (ou: .venv/bin/python server.py)
+Abre http://localhost:8790 (só no seu computador). Você manda um vídeo, ou uma foto + um áudio,
+e sai:
+  - figurinha.webp  (figurinha animada, 512x512)
+  - som.ogg         (o som; a ponte zap/ junta os dois numa "figurinha com som" do WhatsApp)
+  - video.mp4       (o mesmo trecho com som, pra mandar como vídeo)
+"""
+import json, os, re, shutil, socket, subprocess, sys, tempfile, time, uuid, glob
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs
+
+from PIL import Image, ImageDraw, ImageFont
+
+PASTA = os.path.dirname(os.path.abspath(__file__))
+TRAB = os.path.join(PASTA, "trabalho")      # vídeos enviados
+SAIDA = os.path.join(PASTA, "figurinhas")   # resultados
+PORTA = 8790
+MAX_DUR = 10.0         # WhatsApp: figurinha animada até 10 s
+MAX_BYTES = 500_000    # WhatsApp: figurinha animada até 500 KB
+FONTE = "/System/Library/Fonts/Supplemental/Impact.ttf"
+
+os.makedirs(TRAB, exist_ok=True)
+os.makedirs(SAIDA, exist_ok=True)
+
+
+def roda(cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr[-1500:])
+    return r.stdout
+
+
+def info_video(caminho):
+    out = roda(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", caminho])
+    d = json.loads(out)
+    v = next((s for s in d["streams"] if s["codec_type"] == "video"), None)
+    if not v:
+        raise RuntimeError("Esse arquivo não tem vídeo.")
+    w, h = int(v["width"]), int(v["height"])
+    rot = 0
+    for sd in v.get("side_data_list", []):
+        if "rotation" in sd:
+            rot = int(sd["rotation"])
+    if "rotate" in v.get("tags", {}):
+        rot = int(v["tags"]["rotate"])
+    if abs(rot) % 180 == 90:
+        w, h = h, w
+    tem_audio = any(s["codec_type"] == "audio" for s in d["streams"])
+    return {"w": w, "h": h, "dur": float(d["format"].get("duration", 0)), "audio": tem_audio}
+
+
+def png_texto(texto, posicao, caminho):
+    """Desenha o texto (estilo meme: branco com contorno preto) num PNG 512x512 transparente."""
+    img = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+    if not texto.strip():
+        img.save(caminho)
+        return
+    d = ImageDraw.Draw(img)
+    tam = 72
+    while tam > 20:
+        try:
+            fonte = ImageFont.truetype(FONTE, tam)
+        except OSError:
+            fonte = ImageFont.load_default(size=tam)
+        # quebra em linhas que caibam em 480 px
+        linhas, atual = [], ""
+        for palavra in texto.split():
+            teste = (atual + " " + palavra).strip()
+            if d.textlength(teste, font=fonte) <= 480 or not atual:
+                atual = teste
+            else:
+                linhas.append(atual)
+                atual = palavra
+        linhas.append(atual)
+        alt_linha = tam * 1.1
+        if len(linhas) * alt_linha <= 200 and all(d.textlength(l, font=fonte) <= 490 for l in linhas):
+            break
+        tam -= 4
+    total = len(linhas) * alt_linha
+    y = 14 if posicao == "cima" else 512 - total - 18
+    borda = max(3, tam // 14)
+    for l in linhas:
+        x = (512 - d.textlength(l, font=fonte)) / 2
+        d.text((x, y), l, font=fonte, fill="white", stroke_width=borda, stroke_fill="black")
+        y += alt_linha
+    img.save(caminho)
+
+
+def filtro_video(p, info, fps):
+    """Monta o filtro: trecho -> quadrado (corte ou inteiro com fundo) -> 512x512 -> texto."""
+    if p["modo"] == "inteiro":
+        base = ("scale=512:512:force_original_aspect_ratio=decrease,format=rgba,"
+                "pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0")
+    else:
+        W, H = info["w"], info["h"]
+        for k, padrao in (("cx", 0.0), ("cy", 0.0), ("cs", 1.0)):
+            try:
+                p[k] = float(p.get(k))
+                if p[k] != p[k]:  # NaN
+                    raise ValueError
+            except (TypeError, ValueError):
+                p[k] = padrao
+        lado = max(16, min(W, H, round(p["cs"] * min(W, H))))
+        x = max(0, min(W - lado, round(p["cx"] * W)))
+        y = max(0, min(H - lado, round(p["cy"] * H)))
+        base = f"crop={lado}:{lado}:{x}:{y},scale=512:512,format=rgba"
+    if p.get("velocidade", 1) != 1:
+        base = f"setpts=PTS/{p['velocidade']}," + base
+    return f"[0:v]fps={fps},{base}[b];[b][1:v]overlay=0:0[v]" if fps else f"[0:v]{base}[b];[b][1:v]overlay=0:0[v]"
+
+
+def fazer(p):
+    origem = os.path.join(TRAB, p["id"])
+    if not re.fullmatch(r"[0-9a-f]{32}\.\w{1,5}", p["id"]) or not os.path.exists(origem):
+        raise RuntimeError("Vídeo não encontrado, mande de novo.")
+    info = info_video(origem)
+    ini = max(0.0, float(p["inicio"]))
+    vel = float(p.get("velocidade", 1))
+    dur_orig = min(float(p["fim"]) - ini, MAX_DUR * vel)
+    if dur_orig <= 0.1:
+        raise RuntimeError("Trecho muito curto.")
+    p["velocidade"] = vel
+    nome = time.strftime("%Y%m%d-%H%M%S")
+    tmp = tempfile.mkdtemp(prefix="fig-")
+    try:
+        txt = os.path.join(tmp, "texto.png")
+        png_texto(p.get("texto", ""), p.get("posTexto", "baixo"), txt)
+        entrada = ["-ss", f"{ini:.3f}", "-t", f"{dur_orig:.3f}", "-i", origem, "-i", txt]
+
+        # 1) vídeo com som (quadrado, fundo preto se for "inteiro")
+        mp4 = os.path.join(SAIDA, f"{nome}-video.mp4")
+        filtro = filtro_video(p, info, None) + ";[v]format=yuv420p[vo]"
+        if p["modo"] == "inteiro":  # mp4 não tem transparência: fundo preto
+            filtro = filtro.replace("color=black@0", "color=black")
+        cmd = ["ffmpeg", "-y", "-v", "error", *entrada, "-filter_complex", filtro, "-map", "[vo]"]
+        afiltro = []
+        if info["audio"]:
+            if vel != 1:
+                v = vel
+                while v > 2:
+                    afiltro.append("atempo=2"); v /= 2
+                while v < 0.5:
+                    afiltro.append("atempo=0.5"); v /= 0.5
+                afiltro.append(f"atempo={v:.4f}")
+            cmd += ["-map", "0:a:0"] + (["-af", ",".join(afiltro)] if afiltro else []) + ["-c:a", "aac", "-b:a", "128k"]
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", mp4]
+        roda(cmd)
+
+        # 1b) som da figurinha: Ogg/Opus mono 48 kHz (o formato que o WhatsApp usa), com fade nas pontas
+        ogg = None
+        if info["audio"]:
+            ogg = os.path.join(SAIDA, f"{nome}-som.ogg")
+            dur_final = dur_orig / vel
+            af = (afiltro + [f"afade=t=in:d=0.02", f"afade=t=out:st={max(0, dur_final - 0.12):.3f}:d=0.12"])
+            roda(["ffmpeg", "-y", "-v", "error", "-ss", f"{ini:.3f}", "-t", f"{dur_orig:.3f}", "-i", origem,
+                  "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "48000", "-af", ",".join(af),
+                  "-c:a", "libopus", "-b:a", "64k", "-application", "audio", "-map_metadata", "-1", "-f", "ogg", ogg])
+
+        # 2) figurinha animada .webp (sem som), espremendo até caber em 500 KB
+        webp = os.path.join(SAIDA, f"{nome}-figurinha.webp")
+        ok = False
+        # tira os quadros uma vez só (15 por segundo) e depois só pula quadros se precisar diminuir
+        roda(["ffmpeg", "-y", "-v", "error", *entrada, "-filter_complex", filtro_video(p, info, 15),
+              "-map", "[v]", "-frames:v", str(int(MAX_DUR * 15)), os.path.join(tmp, "q%04d.png")])
+        todos = [Image.open(f).convert("RGBA") for f in sorted(glob.glob(os.path.join(tmp, "q*.png")))]
+        if not todos:
+            raise RuntimeError("Não saiu nenhum quadro desse trecho.")
+        for passo, qual in [(1, 60), (1, 40), (2, 45), (2, 30), (3, 25)]:
+            quadros = todos[::passo]
+            fps = 15 / passo
+            quadros[0].save(webp, "WEBP", save_all=True, append_images=quadros[1:], duration=round(1000 / fps),
+                            loop=0, quality=qual, method=3)
+            fps = round(fps)
+            if os.path.getsize(webp) <= MAX_BYTES:
+                ok = True
+                break
+        tam = os.path.getsize(webp)
+        return {
+            "webp": "/saida/" + os.path.basename(webp), "mp4": "/saida/" + os.path.basename(mp4),
+            "kbWebp": round(tam / 1000), "kbMp4": round(os.path.getsize(mp4) / 1000),
+            "cabe": ok, "fps": fps, "segundos": round(dur_orig / vel, 1), "temAudio": info["audio"],
+            "zap": {"webp": os.path.basename(webp), "ogg": os.path.basename(ogg) if ogg else None,
+                    "duracaoMs": round(dur_orig / vel * 1000)},
+        }
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- foto + áudio
+ID_OK = r"[0-9a-f]{32}\.\w{1,5}"
+
+
+def recebe_foto(caminho):
+    """Abre a foto (HEIC do iPhone vira PNG pelo sips do Mac), deita na posição certa e guarda como PNG."""
+    from PIL import ImageOps
+    if caminho.lower().endswith((".heic", ".heif")):
+        png = caminho + ".png"
+        r = subprocess.run(["sips", "-s", "format", "png", caminho, "--out", png], capture_output=True)
+        if r.returncode != 0:
+            raise RuntimeError("Não consegui ler essa foto HEIC.")
+        os.remove(caminho)
+        caminho = png
+    try:
+        img = ImageOps.exif_transpose(Image.open(caminho)).convert("RGBA")
+    except Exception:
+        raise RuntimeError("Não consegui ler esse arquivo como foto.")
+    finally:
+        os.remove(caminho)
+    img.thumbnail((2048, 2048), Image.LANCZOS)
+    fid = f"{uuid.uuid4().hex}.png"
+    img.save(os.path.join(TRAB, fid))
+    return {"id": fid, "w": img.width, "h": img.height}
+
+
+def recebe_audio(caminho):
+    """Lê o áudio (ou o som de um vídeo), faz uma cópia que qualquer navegador toca e o desenho da onda."""
+    import array
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", caminho, "-map", "0:a:0", "-ac", "1", "-ar", "4000",
+                        "-f", "s16le", "-"], capture_output=True)
+    if r.returncode != 0 or not r.stdout:
+        os.remove(caminho)
+        raise RuntimeError("Não achei som nesse arquivo.")
+    amostras = array.array("h", r.stdout[: len(r.stdout) // 2 * 2])
+    dur = len(amostras) / 4000
+    n = 800
+    passo = max(1, len(amostras) // n)
+    picos = [max(1, max(map(abs, amostras[i:i + passo]))) for i in range(0, len(amostras), passo)][:n]
+    topo = max(picos) or 1
+    roda(["ffmpeg", "-y", "-v", "error", "-i", caminho, "-map", "0:a:0", "-vn", "-c:a", "aac", "-b:a", "128k",
+          "-movflags", "+faststart", caminho + ".ouvir.m4a"])
+    return {"id": os.path.basename(caminho), "dur": dur, "onda": [round(p / topo, 3) for p in picos]}
+
+
+def quadros_efeito(base, efeito):
+    """Gera os quadros (512x512, 15/s) de um ciclo do efeito em cima da foto já cortada."""
+    import math
+    if efeito == "parada":
+        # 2 quadros quase iguais: a figurinha com som precisa ser animada
+        b = base.copy()
+        px = b.getpixel((0, 0))
+        b.putpixel((0, 0), px[:3] + ((px[3] + 1) % 256,))
+        return [base, b], 1000
+    quadros = []
+    n = {"pulsando": 15, "tremendo": 6, "balancando": 20}.get(efeito, 15)
+    for i in range(n):
+        t = i / n
+        q = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+        if efeito == "tremendo":
+            img = base.resize((480, 480), Image.LANCZOS)
+            dx, dy = [(-10, 4), (8, -6), (-4, -10), (10, 8), (-8, 10), (4, -4)][i]
+            q.alpha_composite(img, (16 + dx, 16 + dy))
+        elif efeito == "balancando":
+            img = base.resize((440, 440), Image.LANCZOS).rotate(9 * math.sin(2 * math.pi * t), Image.BICUBIC, expand=True)
+            q.alpha_composite(img, ((512 - img.width) // 2, (512 - img.height) // 2))
+        else:  # pulsando
+            lado = round(512 * (0.9 + 0.1 * (0.5 + 0.5 * math.sin(2 * math.pi * t))))
+            img = base.resize((lado, lado), Image.LANCZOS)
+            q.alpha_composite(img, ((512 - lado) // 2, (512 - lado) // 2))
+        quadros.append(q)
+    return quadros, round(1000 / 15)
+
+
+def fazer_foto(p):
+    foto = os.path.join(TRAB, str(p.get("foto", "")))
+    if not re.fullmatch(ID_OK, p.get("foto", "")) or not os.path.exists(foto):
+        raise RuntimeError("Foto não encontrada, mande de novo.")
+    aud = p.get("audio")
+    if aud and (not re.fullmatch(ID_OK, aud) or not os.path.exists(os.path.join(TRAB, aud))):
+        raise RuntimeError("Áudio não encontrado, mande de novo.")
+    img = Image.open(foto).convert("RGBA")
+    W, H = img.size
+    if p.get("modo") == "inteiro":
+        img.thumbnail((512, 512), Image.LANCZOS)
+        base = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+        base.alpha_composite(img, ((512 - img.width) // 2, (512 - img.height) // 2))
+    else:
+        def num(k, padrao):
+            try:
+                v = float(p.get(k))
+                return v if v == v else padrao
+            except (TypeError, ValueError):
+                return padrao
+        lado = max(16, min(W, H, round(num("cs", 1) * min(W, H))))
+        x = max(0, min(W - lado, round(num("cx", 0) * W)))
+        y = max(0, min(H - lado, round(num("cy", 0) * H)))
+        base = img.crop((x, y, x + lado, y + lado)).resize((512, 512), Image.LANCZOS)
+
+    nome = time.strftime("%Y%m%d-%H%M%S")
+    tmp = tempfile.mkdtemp(prefix="fig-")
+    try:
+        txt = os.path.join(tmp, "texto.png")
+        png_texto(p.get("texto", ""), p.get("posTexto", "baixo"), txt)
+        camada = Image.open(txt).convert("RGBA")
+        quadros, ms = quadros_efeito(base, p.get("efeito", "parada"))
+        quadros = [Image.alpha_composite(q, camada) for q in quadros]
+
+        # som: o trecho escolhido, em Ogg/Opus mono 48 kHz (formato do WhatsApp)
+        ogg = mp4 = None
+        dur = 3.0
+        if aud:
+            origem = os.path.join(TRAB, aud)
+            ini = max(0.0, float(p.get("inicio", 0)))
+            dur = min(float(p.get("fim", ini + 3)) - ini, MAX_DUR)
+            if dur <= 0.1:
+                raise RuntimeError("Trecho de áudio muito curto.")
+            ogg = os.path.join(SAIDA, f"{nome}-som.ogg")
+            roda(["ffmpeg", "-y", "-v", "error", "-ss", f"{ini:.3f}", "-t", f"{dur:.3f}", "-i", origem,
+                  "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "48000",
+                  "-af", f"afade=t=in:d=0.02,afade=t=out:st={max(0, dur - 0.12):.3f}:d=0.12",
+                  "-c:a", "libopus", "-b:a", "64k", "-application", "audio", "-map_metadata", "-1", "-f", "ogg", ogg])
+
+            # vídeo com som (a foto mexendo + o áudio), pra mandar como vídeo normal
+            for i, q in enumerate(quadros):
+                q.save(os.path.join(tmp, f"q{i:04d}.png"))
+            mp4 = os.path.join(SAIDA, f"{nome}-video.mp4")
+            roda(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", f"{1000 / ms:.4f}",
+                  "-i", os.path.join(tmp, "q%04d.png"), "-i", ogg,
+                  "-filter_complex", "color=black:s=512x512:r=30[f];[0:v]fps=30[q];[f][q]overlay=0:0,format=yuv420p[v]",
+                  "-map", "[v]", "-map", "1:a", "-t", f"{dur:.3f}", "-c:v", "libx264", "-preset", "veryfast",
+                  "-crf", "23", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", mp4])
+
+        webp = os.path.join(SAIDA, f"{nome}-figurinha.webp")
+        ok = False
+        for passo, qual in [(1, 80), (1, 60), (2, 55), (2, 40), (3, 30)]:
+            qs = quadros[::passo] if len(quadros) > 2 else quadros
+            qs[0].save(webp, "WEBP", save_all=True, append_images=qs[1:], duration=ms * (passo if len(quadros) > 2 else 1),
+                       loop=0, quality=qual, method=4)
+            if os.path.getsize(webp) <= MAX_BYTES:
+                ok = True
+                break
+        return {
+            "webp": "/saida/" + os.path.basename(webp), "mp4": "/saida/" + os.path.basename(mp4) if mp4 else None,
+            "kbWebp": round(os.path.getsize(webp) / 1000), "kbMp4": round(os.path.getsize(mp4) / 1000) if mp4 else 0,
+            "cabe": ok, "fps": round(1000 / ms), "segundos": round(dur, 1), "temAudio": bool(aud),
+            "zap": {"webp": os.path.basename(webp), "ogg": os.path.basename(ogg) if ogg else None,
+                    "duracaoMs": round(dur * 1000)},
+        }
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+HOSTS_YT = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"}
+
+
+def tempo_do_link(q):
+    """Lê ?t=42 / 1m30s / 90s do link (o "começar em" do YouTube)."""
+    t = (q.get("t") or q.get("start") or [""])[0]
+    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?", t)
+    if not t or not m:
+        return 0
+    h, mi, s = (int(x or 0) for x in m.groups())
+    return h * 3600 + mi * 60 + s
+
+
+def baixa_link(url):
+    """Baixa um vídeo do YouTube (até 720p, H.264 + AAC) com o yt-dlp e devolve como se fosse enviado."""
+    url = url.strip()
+    p = urlparse(url if "://" in url else "https://" + url)
+    if p.scheme not in ("http", "https") or (p.hostname or "").lower() not in HOSTS_YT:
+        raise RuntimeError("Cole um link do YouTube (youtube.com ou youtu.be).")
+    url = p.geturl()
+    vid = f"{uuid.uuid4().hex}.mp4"
+    destino = os.path.join(TRAB, vid)
+    ytdlp = os.path.join(PASTA, ".venv", "bin", "yt-dlp")
+    node = shutil.which("node") or next(iter(sorted(glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/node")))[-1:]), None)
+    cmd = [ytdlp, "--no-playlist", "--no-progress", "--no-warnings", "--max-filesize", "800M",
+           "-f", "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/b[height<=720][vcodec^=avc1]/bv*[height<=720]+ba/b[height<=720]/b",
+           "--merge-output-format", "mp4", "--remux-video", "mp4", "--print", "after_move:title",
+           "-o", destino, url]
+    if node and os.path.exists(node):
+        cmd[1:1] = ["--js-runtimes", f"node:{node}"]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    if r.returncode != 0 or not os.path.exists(destino):
+        erro = (r.stderr.strip().splitlines() or ["erro desconhecido"])[-1]
+        if "Private video" in erro or "Sign in" in erro:
+            erro = "Esse vídeo é privado ou pede login."
+        raise RuntimeError("Não consegui baixar: " + erro[-300:])
+    # o arquivo que o yt-dlp junta às vezes não toca no Safari: reorganiza num MP4 comum (sem reconverter)
+    arrumado = destino + ".tmp.mp4"
+    if subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", destino, "-c", "copy", "-movflags", "+faststart",
+                       "-brand", "mp42", arrumado]).returncode == 0:
+        os.replace(arrumado, destino)
+    info = info_video(destino)
+    titulo =(r.stdout.strip().splitlines() or [""])[-1]
+    return {"id": vid, **info, "titulo": titulo[:120], "inicio": tempo_do_link(parse_qs(p.query))}
+
+
+def zap(metodo, caminho, dados=None):
+    """Fala com a ponte do WhatsApp (zap/enviar.mjs) em 127.0.0.1:8791."""
+    import urllib.request, urllib.error
+    segredo = os.environ.get("FIGURINHA_SEGREDO", "")
+    req = urllib.request.Request(f"http://127.0.0.1:8791{caminho}", method=metodo,
+                                 data=json.dumps(dados).encode() if dados is not None else None,
+                                 headers={"X-Figurinha": segredo, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+    except (urllib.error.URLError, OSError):
+        return 503, {"estado": "desligado", "erro": "A ponte do WhatsApp não está rodando (abra pelo abrir.command)."}
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def manda(self, cod, corpo, tipo="application/json"):
+        if isinstance(corpo, (dict, list)):
+            corpo = json.dumps(corpo).encode()
+        self.send_response(cod)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(corpo)))
+        self.end_headers()
+        self.wfile.write(corpo)
+
+    def host_ok(self):
+        # só responde a quem chamou por localhost/127.0.0.1 (bloqueia "DNS rebinding" de sites maliciosos)
+        return re.fullmatch(rf"(localhost|127\.0\.0\.1):{PORTA}", self.headers.get("Host", "")) is not None
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        if not self.host_ok():
+            return self.manda(403, {"erro": "proibido"})
+        if u.path == "/zap/estado":
+            cod, d = zap("GET", "/estado")
+            return self.manda(200 if cod in (200, 503) else cod, d)
+        if u.path in ("/", "/index.html"):
+            return self.manda(200, open(os.path.join(PASTA, "index.html"), "rb").read(), "text/html; charset=utf-8")
+        if u.path == "/video":
+            vid = parse_qs(u.query).get("id", [""])[0]
+            arq = os.path.join(TRAB, vid)
+            if re.fullmatch(r"[0-9a-f]{32}\.mp4", vid) and os.path.isfile(arq):
+                tam = os.path.getsize(arq)
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(tam))
+                self.end_headers()
+                with open(arq, "rb") as f:
+                    shutil.copyfileobj(f, self.wfile, 1 << 20)
+                return
+        if u.path == "/previa":
+            # o navegador não tocou o vídeo original (ex.: HEVC do iPhone no Chrome): converte pra H.264 leve
+            vid = parse_qs(u.query).get("id", [""])[0]
+            origem = os.path.join(TRAB, vid)
+            if re.fullmatch(r"[0-9a-f]{32}\.\w{1,5}", vid) and os.path.exists(origem):
+                prev = origem + ".previa.mp4"
+                if not os.path.exists(prev):
+                    roda(["ffmpeg", "-y", "-v", "error", "-i", origem, "-vf", "scale=-2:'min(720,ih)'",
+                          "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-c:a", "aac",
+                          "-movflags", "+faststart", prev])
+                corpo = open(prev, "rb").read()
+                return self.manda(200, corpo, "video/mp4")
+        if u.path in ("/foto", "/audio"):
+            fid = parse_qs(u.query).get("id", [""])[0]
+            if re.fullmatch(ID_OK, fid):
+                arq = os.path.join(TRAB, fid) + (".ouvir.m4a" if u.path == "/audio" else "")
+                if os.path.isfile(arq):
+                    return self.manda(200, open(arq, "rb").read(), "audio/mp4" if u.path == "/audio" else "image/png")
+        if u.path.startswith("/saida/"):
+            nome = os.path.basename(u.path)
+            arq = os.path.join(SAIDA, nome)
+            if os.path.isfile(arq):
+                tipo = "image/webp" if nome.endswith(".webp") else "video/mp4"
+                corpo = open(arq, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", tipo)
+                self.send_header("Content-Length", str(len(corpo)))
+                if "baixar" in parse_qs(u.query):
+                    self.send_header("Content-Disposition", f'attachment; filename="{nome}"')
+                self.end_headers()
+                return self.wfile.write(corpo)
+        self.manda(404, {"erro": "não achei"})
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        # só aceita pedidos vindos da própria página do app (bloqueia outros sites)
+        origem = self.headers.get("Origin")
+        if origem not in (None, f"http://localhost:{PORTA}", f"http://127.0.0.1:{PORTA}") or \
+                not re.fullmatch(rf"(localhost|127\.0\.0\.1):{PORTA}", self.headers.get("Host", "")):
+            return self.manda(403, {"erro": "proibido"})
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            if u.path == "/zap/enviar":
+                cod, d = zap("POST", "/enviar", json.loads(self.rfile.read(n)))
+                return self.manda(cod, d)
+            if u.path == "/zap/sair":
+                cod, d = zap("POST", "/sair", {})
+                return self.manda(cod, d)
+            if u.path == "/enviar":
+                if n > 1_500_000_000:
+                    raise RuntimeError("Vídeo grande demais.")
+                ext = re.sub(r"[^a-z0-9]", "", (parse_qs(u.query).get("ext", ["mp4"])[0]).lower())[:5] or "mp4"
+                vid = f"{uuid.uuid4().hex}.{ext}"
+                caminho = os.path.join(TRAB, vid)
+                with open(caminho, "wb") as f:
+                    resta = n
+                    while resta > 0:
+                        bloco = self.rfile.read(min(1 << 20, resta))
+                        if not bloco:
+                            break
+                        f.write(bloco)
+                        resta -= len(bloco)
+                try:
+                    info = info_video(caminho)
+                except Exception:
+                    os.remove(caminho)
+                    raise RuntimeError("Não consegui ler esse arquivo como vídeo.")
+                return self.manda(200, {"id": vid, **info})
+            if u.path in ("/enviarFoto", "/enviarAudio"):
+                if n > 300_000_000:
+                    raise RuntimeError("Arquivo grande demais.")
+                ext = re.sub(r"[^a-z0-9]", "", (parse_qs(u.query).get("ext", ["bin"])[0]).lower())[:5] or "bin"
+                caminho = os.path.join(TRAB, f"{uuid.uuid4().hex}.{ext}")
+                with open(caminho, "wb") as f:
+                    resta = n
+                    while resta > 0:
+                        bloco = self.rfile.read(min(1 << 20, resta))
+                        if not bloco:
+                            break
+                        f.write(bloco)
+                        resta -= len(bloco)
+                return self.manda(200, recebe_foto(caminho) if u.path == "/enviarFoto" else recebe_audio(caminho))
+            if u.path == "/fazerFoto":
+                return self.manda(200, fazer_foto(json.loads(self.rfile.read(n))))
+            if u.path == "/link":
+                return self.manda(200, baixa_link(json.loads(self.rfile.read(n)).get("url", "")))
+            if u.path == "/fazer":
+                p = json.loads(self.rfile.read(n))
+                return self.manda(200, fazer(p))
+        except Exception as e:
+            return self.manda(400, {"erro": str(e)})
+        self.manda(404, {"erro": "não achei"})
+
+
+def ip_local():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except Exception:
+        return None
+
+
+if __name__ == "__main__":
+    # limpa vídeos enviados com mais de 1 dia
+    for f in glob.glob(os.path.join(TRAB, "*")):
+        if time.time() - os.path.getmtime(f) > 86400:
+            os.remove(f)
+    srv = ThreadingHTTPServer(("127.0.0.1", PORTA), H)
+    print(f"Figurinhas rodando em http://localhost:{PORTA}")
+    print("Pra parar: Ctrl+C")
+    if "--sem-abrir" not in sys.argv:
+        import webbrowser
+        webbrowser.open(f"http://localhost:{PORTA}")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass

@@ -1,0 +1,878 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fábrica de Figurinhas</title>
+<style>
+:root{
+  --bg:#0f1512; --painel:#17201b; --linha:#26332b; --texto:#eaf2ec; --fraco:#8ea398;
+  --verde:#25d366; --verde-esc:#128c4a; --amarelo:#ffd84d; --erro:#ff6b6b;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--texto);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:28px;margin:0 0 4px;letter-spacing:-.5px}
+h1 span{color:var(--verde)}
+.sub{color:var(--fraco);margin:0 0 20px}
+.grade{display:grid;grid-template-columns:1fr 340px;gap:18px;align-items:start}
+@media (max-width:860px){.grade{grid-template-columns:1fr}}
+.painel{background:var(--painel);border:1px solid var(--linha);border-radius:16px;padding:16px}
+.passo{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--verde);margin:0 0 10px}
+
+#soltar{border:2px dashed var(--linha);border-radius:14px;padding:50px 20px;text-align:center;cursor:pointer;transition:.15s}
+#soltar:hover,#soltar.em-cima{border-color:var(--verde);background:#1b2a21}
+#soltar b{display:block;font-size:20px;margin-bottom:6px}
+#soltar small{color:var(--fraco)}
+
+#palco-wrap{display:none}
+#palco{position:relative;margin:0 auto;max-width:100%;max-height:58vh;background:#000;border-radius:10px;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#palco video{position:absolute;inset:0;width:100%;height:100%;display:block}
+#sombra{position:absolute;inset:0;pointer-events:none}
+#quadro{position:absolute;border:2px solid var(--verde);box-shadow:0 0 0 9999px rgba(0,0,0,.55);cursor:move;border-radius:4px}
+#quadro::before,#quadro::after{content:"";position:absolute;background:rgba(255,255,255,.25)}
+#quadro::before{left:33.3%;right:33.3%;top:0;bottom:0;border-left:1px solid rgba(255,255,255,.3);border-right:1px solid rgba(255,255,255,.3);background:none}
+#quadro::after{top:33.3%;bottom:33.3%;left:0;right:0;border-top:1px solid rgba(255,255,255,.3);border-bottom:1px solid rgba(255,255,255,.3);background:none}
+#alca{position:absolute;right:-12px;bottom:-12px;width:26px;height:26px;border-radius:50%;background:var(--verde);border:3px solid #fff;cursor:nwse-resize;z-index:2}
+#palco.inteiro #quadro{display:none}
+#textoPrevia{position:absolute;pointer-events:none;z-index:3;display:flex;justify-content:center;text-align:center;font-family:Impact,"Arial Black",sans-serif;color:#fff;-webkit-text-stroke:1.5px #000;paint-order:stroke fill;text-shadow:0 0 2px #000;line-height:1.05;padding:0 4%}
+
+.linha{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+button,.botao{font:inherit;border:1px solid var(--linha);background:#1e2a23;color:var(--texto);padding:9px 14px;border-radius:10px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+button:hover,.botao:hover{border-color:var(--verde)}
+button.ativo{background:var(--verde-esc);border-color:var(--verde)}
+button.grande{width:100%;justify-content:center;background:var(--verde);color:#062b15;border:none;font-weight:800;font-size:18px;padding:14px}
+button.grande:disabled{opacity:.5;cursor:wait}
+.seg{display:inline-flex;border:1px solid var(--linha);border-radius:10px;overflow:hidden}
+.seg button{border:none;border-radius:0}
+
+.barra{position:relative;height:54px;margin-top:6px;background:#0b100d;border-radius:10px;border:1px solid var(--linha);touch-action:none;cursor:pointer;overflow:visible}
+#geral{height:40px}
+.miniaturas{position:absolute;inset:0;width:100%;height:100%;border-radius:9px;opacity:.75;pointer-events:none}
+.faixa{position:absolute;top:0;bottom:0;background:rgba(37,211,102,.28);border-left:3px solid var(--verde);border-right:3px solid var(--verde);box-shadow:0 0 0 1px rgba(0,0,0,.4)}
+#gFaixa{cursor:grab;min-width:6px}
+.cabeca{position:absolute;top:0;bottom:0;width:2px;background:var(--amarelo);pointer-events:none;z-index:1}
+#previaFig{width:150px;height:150px;border-radius:10px;background:repeating-conic-gradient(#1d2a33 0 25%,#16212a 0 50%) 0 0/16px 16px;display:block;margin:6px 0 0}
+.puxador{position:absolute;top:-6px;bottom:-6px;width:22px;margin-left:-11px;cursor:ew-resize;z-index:2;display:flex;align-items:center;justify-content:center}
+.puxador i{width:8px;height:34px;border-radius:4px;background:var(--verde);box-shadow:0 0 0 2px #0b100d}
+#cabeca{position:absolute;top:0;bottom:0;width:2px;background:var(--amarelo);pointer-events:none;z-index:1}
+.tempos{display:flex;justify-content:space-between;color:var(--fraco);font-size:14px;margin-top:6px;font-variant-numeric:tabular-nums}
+.tempos b{color:var(--texto)}
+#aviso10{color:var(--amarelo)}
+
+label{display:block;font-size:14px;color:var(--fraco);margin:14px 0 6px}
+input[type=text]{width:100%;font:inherit;padding:11px 12px;border-radius:10px;border:1px solid var(--linha);background:#0b100d;color:var(--texto)}
+input[type=text]:focus{outline:2px solid var(--verde);border-color:transparent}
+
+#resultado{display:none;margin-top:16px}
+.bolha{background:#0b141a;border-radius:14px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:8px;margin-bottom:12px}
+.xadrez{width:200px;height:200px;border-radius:8px;background:repeating-conic-gradient(#1d2a33 0 25%,#16212a 0 50%) 0 0/20px 20px;display:flex}
+.xadrez img{width:100%;height:100%}
+.bolha video{width:200px;height:200px;border-radius:8px;background:#000}
+.bolha .nome{font-weight:700}
+.bolha small{color:var(--fraco);text-align:center}
+.dica{font-size:14px;color:var(--fraco);background:#111915;border-radius:10px;padding:10px 12px;margin-top:10px}
+.dica b{color:var(--texto)}
+#status{min-height:22px;margin-top:10px;font-size:14px;color:var(--fraco)}
+#status.erro{color:var(--erro)}
+.girando{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:g .7s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes g{to{transform:rotate(360deg)}}
+
+/* modo foto + áudio */
+body.foto .so-video{display:none!important}
+body:not(.foto) .so-foto{display:none!important}
+#tipo{margin:0 0 16px}
+#tipo button{padding:10px 16px;font-weight:600}
+#palco img{position:absolute;inset:0;width:100%;height:100%;display:block;-webkit-user-drag:none}
+#audioArea{margin-top:20px}
+#audioVazio{border:2px dashed var(--linha);border-radius:14px;padding:18px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:center;text-align:center;transition:.15s}
+#audioVazio.em-cima{border-color:var(--verde);background:#1b2a21}
+#audioVazio small{width:100%;color:var(--fraco)}
+#onda{height:72px}
+#onda canvas{opacity:1}
+button.gravando{background:#4a1717;border-color:var(--erro);color:#ffd5d5}
+button.gravando::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--erro);animation:pisca 1s infinite}
+@keyframes pisca{50%{opacity:.2}}
+#audioNome{color:var(--fraco);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+</style>
+</head>
+<body>
+<main>
+  <h1>Fábrica de <span>Figurinhas</span></h1>
+  <p class="sub">Manda um vídeo, ou uma foto + um áudio, e sai figurinha animada com som pro WhatsApp.</p>
+
+  <div class="grade">
+    <section class="painel">
+      <span class="seg" id="tipo">
+        <button data-v="video" class="ativo">🎬 Vídeo</button>
+        <button data-v="foto">🖼 Foto + áudio</button>
+      </span>
+      <p class="passo"><span class="so-video">1 · Vídeo</span><span class="so-foto">1 · Foto</span></p>
+      <div id="soltar"></div>
+      <input id="arquivo" type="file" accept="video/*" hidden>
+      <form id="linkForm" class="linha so-video" style="margin-top:12px">
+        <input id="link" type="text" inputmode="url" autocomplete="off" placeholder="…ou cola um link do YouTube aqui (pode ser Shorts)" style="flex:1;min-width:220px">
+        <button id="linkBotao" type="submit">⬇ Baixar</button>
+        <small id="linkStatus" style="width:100%;color:var(--fraco)"></small>
+      </form>
+
+      <div id="palco-wrap">
+        <div id="palco">
+          <video id="video" playsinline preload="auto"></video>
+          <img id="foto" alt="" draggable="false" style="display:none">
+          <div id="quadro"><div id="alca"></div></div>
+          <div id="textoPrevia"></div>
+        </div>
+
+        <div class="linha">
+          <button id="tocar" class="so-video">▶ Tocar trecho</button>
+          <button id="som" class="so-video" title="Ligar/desligar som da prévia">🔊 Som</button>
+          <span class="seg" id="modo">
+            <button data-v="cortar" class="ativo">✂ Cortar quadrado</button>
+            <button data-v="inteiro">⬜ <span class="so-video">Vídeo inteiro</span><span class="so-foto">Foto inteira</span></button>
+          </span>
+          <button id="trocar">↺ Trocar</button>
+        </div>
+      </div>
+
+      <div id="audioArea" class="so-foto">
+        <p class="passo">2 · Áudio <span style="color:var(--fraco);text-transform:none;letter-spacing:0;font-weight:400">(até 10 s)</span></p>
+        <div id="audioVazio">
+          <button id="escolheAudio">🎵 Escolher áudio</button>
+          <button id="gravar">🎙 Gravar agora</button>
+          <small>mp3, m4a, ogg, wav, áudio do WhatsApp… ou um vídeo (usa o som dele). Pode arrastar aqui.</small>
+        </div>
+        <input id="arquivoAudio" type="file" accept="audio/*,video/*,.opus,.ogg,.m4a,.mp3,.wav,.aac" hidden>
+        <div id="audioEditor" style="display:none">
+          <div id="audioNome"></div>
+          <div id="onda" class="barra">
+            <canvas class="miniaturas"></canvas>
+            <div class="faixa" id="aFaixa" style="cursor:grab;min-width:6px"></div>
+            <div class="puxador" id="aIni"><i></i></div>
+            <div class="puxador" id="aFim"><i></i></div>
+            <div class="cabeca" id="aCabeca"></div>
+          </div>
+          <div class="tempos">
+            <span>Início <b id="aIniT">0,0 s</b></span>
+            <span id="aAviso" style="color:var(--amarelo)"></span>
+            <span>Duração <b id="aDurT">0,0 s</b></span>
+            <span>Fim <b id="aFimT">0,0 s</b></span>
+          </div>
+          <small style="color:var(--fraco)">Clique na onda pra levar o trecho pra lá, arraste o verde, ou puxe as barrinhas.</small>
+          <div class="linha">
+            <button id="ouvir">▶ Ouvir trecho</button>
+            <button id="trocaAudio">↺ Outro áudio</button>
+            <button id="regravar">🎙 Gravar de novo</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="so-video" id="trechoVideo" style="display:none">
+        <p class="passo" style="margin-top:20px">2 · Trecho <span style="color:var(--fraco);text-transform:none;letter-spacing:0;font-weight:400">(até 10 s)</span></p>
+        <small style="color:var(--fraco)">Vídeo inteiro: clique na cena que você quer ou arraste o trecho verde.</small>
+        <div id="geral" class="barra">
+          <canvas class="miniaturas"></canvas>
+          <div class="faixa" id="gFaixa"></div>
+          <div class="cabeca" id="gCabeca"></div>
+        </div>
+        <small style="color:var(--fraco);display:block;margin-top:12px">Ajuste fino (com zoom): puxe as barrinhas verdes para o começo e o fim.</small>
+        <div id="linhaTempo" class="barra">
+          <canvas class="miniaturas"></canvas>
+          <div class="faixa" id="faixa"></div>
+          <div class="puxador" id="pIni"><i></i></div>
+          <div class="puxador" id="pFim"><i></i></div>
+          <div class="cabeca" id="cabeca"></div>
+        </div>
+        <div class="tempos" style="margin-top:2px"><span id="janIni"></span><span id="janFim"></span></div>
+        <div class="tempos">
+          <span>Início <b id="tIni">0,0 s</b></span>
+          <span id="aviso10"></span>
+          <span>Duração <b id="tDur">0,0 s</b></span>
+          <span>Fim <b id="tFim">0,0 s</b></span>
+        </div>
+        <div class="linha">
+          <button id="marcaIni">⇤ Começa aqui</button>
+          <button id="marcaFim">Termina aqui ⇥</button>
+          <button id="volta">−0,1 s</button>
+          <button id="avanca">+0,1 s</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="painel">
+      <p class="passo">Prévia da figurinha</p>
+      <canvas id="previaFig" width="300" height="300"></canvas>
+      <small class="so-video" style="color:var(--fraco)">Aperte "Tocar trecho" para ver ela mexendo.</small>
+      <small class="so-foto" style="color:var(--fraco)">Já mostra o movimento escolhido. Ouça o som em "Ouvir trecho".</small>
+      <p class="passo" style="margin-top:18px">3 · Enfeitar</p>
+      <label for="texto">Texto na figurinha (opcional)</label>
+      <input id="texto" type="text" maxlength="60" placeholder="ex: KKKKKK">
+      <div class="linha" style="margin-top:8px">
+        <span class="seg" id="posTexto">
+          <button data-v="cima">Em cima</button>
+          <button data-v="baixo" class="ativo">Embaixo</button>
+        </span>
+      </div>
+      <label class="so-foto">Movimento</label>
+      <span class="seg so-foto" id="efeito">
+        <button data-v="parada" class="ativo">Parada</button>
+        <button data-v="pulsando">Pulsando</button>
+        <button data-v="tremendo">Tremendo</button>
+        <button data-v="balancando">Balançando</button>
+      </span>
+      <label class="so-video">Velocidade</label>
+      <span class="seg so-video" id="velocidade">
+        <button data-v="0.5">0,5×</button>
+        <button data-v="1" class="ativo">1×</button>
+        <button data-v="1.5">1,5×</button>
+        <button data-v="2">2×</button>
+      </span>
+
+      <div style="margin-top:20px">
+        <button id="fazer" class="grande" disabled>Fazer figurinha</button>
+        <div id="status"></div>
+      </div>
+
+      <div id="resultado">
+        <div class="bolha" style="outline:2px solid var(--verde)">
+          <div class="xadrez"><img id="rWebp" alt="figurinha"></div>
+          <span class="nome">Sua figurinha</span>
+          <small id="rWebpInfo"></small>
+          <button id="enviarZap" class="grande" style="font-size:16px">🔊 Mandar COM SOM pro meu WhatsApp</button>
+          <small id="zapEnvio"></small>
+        </div>
+        <div class="bolha" id="bolhaMp4">
+          <video id="rMp4" controls loop playsinline></video>
+          <small id="rMp4Info"></small>
+          <span class="linha" style="margin:0;justify-content:center">
+            <a class="botao" id="bWebp" download>⬇ .webp (sem som)</a>
+            <a class="botao" id="bMp4" download>⬇ .mp4 (vídeo)</a>
+          </span>
+        </div>
+        <div class="dica">
+          A figurinha com som chega no seu chat <b>"Eu" (mensagem para mim mesmo)</b>. De lá, toca nela → <b>Favoritar</b> e usa onde quiser.<br>
+          Os arquivos ficam na pasta <b>figurinhas</b>, dentro da pasta do app.
+        </div>
+      </div>
+
+      <div id="zapCartao" class="dica" style="margin-top:16px">
+        <b>WhatsApp:</b> <span id="zapEstado">verificando…</span>
+        <div id="zapQr" style="display:none;text-align:center;margin-top:10px">
+          <img id="zapQrImg" alt="QR do WhatsApp" style="width:220px;height:220px;border-radius:8px;background:#fff;padding:6px"><br>
+          <small>No celular: WhatsApp → Configurações → <b>Aparelhos conectados</b> → Conectar um aparelho → escaneie.</small>
+        </div>
+        <div id="zapSairWrap" style="display:none;margin-top:8px"><button id="zapSair">Desconectar</button></div>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const video = $('#video'), palco = $('#palco'), quadro = $('#quadro');
+const MAX = 10;  // figurinha animada do WhatsApp: até 10 s
+let vid = null, info = null, ini = 0, fim = 0;
+let crop = {x: 0, y: 0, s: 1};          // x,y em fração da largura/altura; s = lado / menor lado
+let modo = 'cortar', posTexto = 'baixo', vel = 1, tocando = false;
+
+const fmt = t => t.toFixed(1).replace('.', ',') + ' s';
+const status = (msg, erro) => { const el = $('#status'); el.innerHTML = msg; el.className = erro ? 'erro' : ''; };
+
+// ---------- grupos de botões ----------
+function grupo(sel, cb) {
+  document.querySelectorAll(sel + ' button').forEach(b => b.onclick = () => {
+    document.querySelectorAll(sel + ' button').forEach(x => x.classList.toggle('ativo', x === b));
+    cb(b.dataset.v);
+  });
+}
+grupo('#modo', v => { modo = v; palco.classList.toggle('inteiro', v === 'inteiro'); desenhaTexto(); });
+grupo('#posTexto', v => { posTexto = v; desenhaTexto(); });
+grupo('#velocidade', v => { vel = parseFloat(v); video.playbackRate = vel; limita(); desenha(); });
+let efeito = 'parada';
+grupo('#efeito', v => { efeito = v; });
+
+// ---------- vídeo ou foto + áudio ----------
+let tipo = 'video', foto = null;
+const fotoEl = $('#foto');
+const textoSoltar = () => tipo === 'foto'
+  ? '<b>Arrasta a foto aqui</b><small>ou clica pra escolher (jpg, png, heic do iPhone…)</small>'
+  : '<b>Arrasta o vídeo aqui</b><small>ou clica pra escolher (mp4, mov, webm…)</small>';
+function atualizaFazer() {
+  const b = $('#fazer');
+  b.disabled = tipo === 'foto' ? !foto : !vid;
+  b.textContent = tipo === 'foto' && foto && !audioInfo ? 'Fazer figurinha (sem som)' : 'Fazer figurinha';
+}
+function reseta() {
+  pausa(); paraAudio();
+  $('#palco-wrap').style.display = 'none'; $('#trechoVideo').style.display = 'none';
+  soltar.style.display = ''; soltar.innerHTML = textoSoltar();
+  $('#linkForm').style.display = ''; $('#resultado').style.display = 'none';
+  vid = null; foto = null; info = null;
+  arquivo.value = ''; arquivo.accept = tipo === 'foto' ? 'image/*,.heic,.heif' : 'video/*';
+  status(''); atualizaFazer();
+}
+grupo('#tipo', v => { if (v === tipo) return; tipo = v; document.body.classList.toggle('foto', v === 'foto'); reseta(); });
+
+// ---------- envio ----------
+const soltar = $('#soltar'), arquivo = $('#arquivo');
+soltar.innerHTML = textoSoltar();
+soltar.onclick = () => arquivo.click();
+soltar.ondragover = e => { e.preventDefault(); soltar.classList.add('em-cima'); };
+soltar.ondragleave = () => soltar.classList.remove('em-cima');
+soltar.ondrop = e => { e.preventDefault(); e.stopPropagation(); soltar.classList.remove('em-cima'); if (e.dataTransfer.files[0]) carrega(e.dataTransfer.files[0]); };
+arquivo.onchange = () => arquivo.files[0] && carrega(arquivo.files[0]);
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (!f) return;
+  if (tipo === 'foto' && ehSom(f)) return carregaAudio(f);
+  if (tipo === 'foto' ? !foto : !vid) carrega(f);
+});
+$('#trocar').onclick = () => { reseta(); arquivo.click(); };
+const ehSom = f => /^(audio|video)\//.test(f.type) || /\.(mp3|m4a|ogg|opus|wav|aac|flac|webm|mp4|mov)$/i.test(f.name);
+
+async function carrega(f) {
+  if (tipo === 'foto') {
+    if (ehSom(f) && !/^image\//.test(f.type)) return carregaAudio(f);
+    return carregaFoto(f);
+  }
+  $('#resultado').style.display = 'none';
+  soltar.innerHTML = '<b><span class="girando"></span>Mandando o vídeo…</b><small>' + f.name + '</small>';
+  try {
+    const ext = (f.name.split('.').pop() || 'mp4').toLowerCase();
+    const r = await fetch('/enviar?ext=' + encodeURIComponent(ext), {method: 'POST', body: f});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.erro);
+    mostra(d, f, 0);
+  } catch (e) {
+    soltar.innerHTML = textoSoltar();
+    status('Deu ruim: ' + e.message, true);
+  }
+}
+
+async function carregaFoto(f) {
+  $('#resultado').style.display = 'none';
+  soltar.innerHTML = '<b><span class="girando"></span>Mandando a foto…</b><small>' + f.name + '</small>';
+  try {
+    const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
+    const r = await fetch('/enviarFoto?ext=' + encodeURIComponent(ext), {method: 'POST', body: f});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.erro);
+    await new Promise((ok, falha) => { fotoEl.onload = ok; fotoEl.onerror = () => falha(new Error('o navegador não abriu a foto')); fotoEl.src = '/foto?id=' + encodeURIComponent(d.id); });
+    foto = d.id; info = d;
+    video.pause(); video.style.display = 'none'; fotoEl.style.display = '';
+    palco.style.aspectRatio = d.w + ' / ' + d.h;
+    soltar.style.display = 'none';
+    $('#palco-wrap').style.display = 'block';
+    ajustaPalco();
+    iniciaCrop(d);
+    status(audioInfo ? '' : 'Agora escolha ou grave o áudio aqui embaixo 👇');
+    atualizaFazer(); desenhaQuadro(); desenhaTexto();
+  } catch (e) {
+    soltar.innerHTML = textoSoltar();
+    status('Deu ruim: ' + e.message, true);
+  }
+}
+function iniciaCrop(d) {
+  const m = Math.min(d.w, d.h);
+  crop = {s: 1, x: (d.w - m) / 2 / d.w, y: (d.h - m) / 2 / d.h};
+  if (d.h > d.w) crop.y = Math.max(0, (d.h - m) / 2 / d.h * 0.6); // em pé: puxa um pouco pra cima (rosto)
+}
+
+// ---------- link do YouTube ----------
+$('#linkForm').onsubmit = async ev => {
+  ev.preventDefault();
+  const url = $('#link').value.trim();
+  if (!url) return;
+  const b = $('#linkBotao'); b.disabled = true;
+  $('#resultado').style.display = 'none';
+  $('#linkStatus').innerHTML = '<span class="girando"></span>Baixando do YouTube… (vídeo longo demora mais)';
+  try {
+    const r = await fetch('/link', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.erro);
+    $('#linkStatus').innerHTML = '<span class="girando"></span>Abrindo o vídeo…';
+    const blob = await (await fetch('/video?id=' + encodeURIComponent(d.id))).blob();
+    mostra(d, blob, d.inicio || 0);
+    $('#linkStatus').textContent = d.titulo ? '▶ ' + d.titulo : '';
+  } catch (e) {
+    $('#linkStatus').textContent = '❌ ' + e.message;
+  } finally { b.disabled = false; }
+};
+
+function mostra(d, arquivoOuBlob, comeco) {
+  {
+    vid = d.id; info = d;
+    palco.style.aspectRatio = d.w + ' / ' + d.h;
+    video.src = URL.createObjectURL(arquivoOuBlob);
+    video.onerror = () => { video.onerror = null; video.src = '/previa?id=' + vid; };
+    video.style.display = ''; fotoEl.style.display = 'none';
+    soltar.style.display = 'none';
+    $('#linkForm').style.display = 'none';
+    $('#palco-wrap').style.display = 'block'; $('#trechoVideo').style.display = 'block';
+    ajustaPalco();   // só depois de aparecer, senão mede 0 px
+    ini = Math.min(comeco || 0, Math.max(0, (d.dur || 3) - 0.5)); fim = Math.min(d.dur || 3, ini + 3);
+    video.currentTime = ini;
+    iniciaCrop(d);
+    atualizaFazer();
+    status(d.audio ? '' : 'Esse vídeo não tem som, só a figurinha vai ficar boa.');
+    desenha(); desenhaQuadro(); desenhaTexto();
+  }
+}
+function ajustaPalco() {
+  if (!info || !palco.parentElement.clientWidth) return;
+  const maxH = window.innerHeight * 0.58, maxW = palco.parentElement.clientWidth;
+  let w = maxW, h = w * info.h / info.w;
+  if (h > maxH) { h = maxH; w = h * info.w / info.h; }
+  palco.style.width = w + 'px'; palco.style.height = h + 'px';
+  desenhaQuadro(); desenhaTexto();
+}
+window.addEventListener('resize', ajustaPalco);
+
+video.onloadedmetadata = () => {
+  if (!info.dur && video.duration) { info.dur = video.duration; fim = Math.min(info.dur, 3); }
+  video.currentTime = ini; desenha();
+};
+
+// ---------- linha do tempo ----------
+const lt = $('#linhaTempo'), geral = $('#geral');
+const durTotal = () => info?.dur || video.duration || 1;
+const maxOrig = () => MAX * vel;
+let jan = {a: 0, b: 1};          // janela de tempo mostrada na barra de ajuste fino
+let ajustando = false;           // não move a janela enquanto puxa as alças
+function limita() {
+  const D = durTotal();
+  ini = Math.max(0, Math.min(ini, D - 0.2));
+  fim = Math.max(ini + 0.2, Math.min(fim, D));
+  if (fim - ini > maxOrig()) fim = ini + maxOrig();
+}
+function centraJanela() {
+  const D = durTotal(), largura = Math.min(D, Math.max(20, maxOrig() * 2));
+  let a = (ini + fim) / 2 - largura / 2;
+  a = Math.max(0, Math.min(a, D - largura));
+  if (Math.abs(a - jan.a) > 0.01 || Math.abs(largura - (jan.b - jan.a)) > 0.01) { jan = {a, b: a + largura}; pedeMiniaturas(); }
+}
+const pctJ = t => ((t - jan.a) / (jan.b - jan.a) * 100);
+const fmtMin = t => Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0').replace('.', ',');
+function desenha() {
+  const D = durTotal();
+  if (!ajustando) centraJanela();
+  $('#gFaixa').style.left = (ini / D * 100) + '%';
+  $('#gFaixa').style.width = ((fim - ini) / D * 100) + '%';
+  $('#gCabeca').style.left = (video.currentTime / D * 100) + '%';
+  const cl = v => Math.max(0, Math.min(100, v));
+  $('#faixa').style.left = cl(pctJ(ini)) + '%';
+  $('#faixa').style.width = (cl(pctJ(fim)) - cl(pctJ(ini))) + '%';
+  $('#pIni').style.left = cl(pctJ(ini)) + '%';
+  $('#pFim').style.left = cl(pctJ(fim)) + '%';
+  const c = pctJ(video.currentTime);
+  $('#cabeca').style.display = c < 0 || c > 100 ? 'none' : '';
+  $('#cabeca').style.left = c + '%';
+  $('#janIni').textContent = fmtMin(jan.a);
+  $('#janFim').textContent = fmtMin(jan.b);
+  $('#tIni').textContent = fmtMin(ini);
+  $('#tFim').textContent = fmtMin(fim);
+  $('#tDur').textContent = fmt((fim - ini) / vel);
+  $('#aviso10').textContent = (fim - ini) >= maxOrig() - 0.05 ? 'máximo de 10 s' : '';
+}
+function tempoDoX(clientX) {   // na barra de ajuste fino
+  const r = lt.getBoundingClientRect();
+  return jan.a + Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * (jan.b - jan.a);
+}
+function tempoGeral(clientX) {
+  const r = geral.getBoundingClientRect();
+  return Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * durTotal();
+}
+// barra geral: clicar leva o trecho pra lá; arrastar o verde move o trecho
+geral.addEventListener('pointerdown', e => {
+  e.preventDefault(); pausa();
+  try { geral.setPointerCapture(e.pointerId); } catch {}
+  const dur = fim - ini;
+  const noVerde = e.target.id === 'gFaixa';
+  const desloc = noVerde ? tempoGeral(e.clientX) - ini : dur / 2;
+  const move = ev => {
+    ini = Math.max(0, Math.min(tempoGeral(ev.clientX) - desloc, durTotal() - dur)); fim = ini + dur;
+    video.currentTime = ini; desenha();
+  };
+  move(e);
+  const up = () => { geral.removeEventListener('pointermove', move); geral.removeEventListener('pointerup', up); };
+  geral.addEventListener('pointermove', move); geral.addEventListener('pointerup', up);
+});
+
+// ---------- miniaturas (fotos do vídeo nas barras) ----------
+const fotografo = document.createElement('video');
+fotografo.muted = true; fotografo.preload = 'auto'; fotografo.playsInline = true;
+let filaFotos = Promise.resolve(), versaoFotos = 0;
+function fotoEm(t) {
+  return new Promise(res => {
+    const pronto = () => { fotografo.removeEventListener('seeked', pronto); res(); };
+    fotografo.addEventListener('seeked', pronto);
+    fotografo.currentTime = Math.min(t, (fotografo.duration || t) - 0.05);
+    setTimeout(pronto, 1500);
+  });
+}
+async function pintaMiniaturas(canvas, a, b, versao) {
+  const r = canvas.getBoundingClientRect();
+  if (!r.width || !fotografo.videoWidth) return;
+  canvas.width = Math.round(r.width * devicePixelRatio); canvas.height = Math.round(r.height * devicePixelRatio);
+  const ctx = canvas.getContext('2d'), H = canvas.height, w = H * fotografo.videoWidth / fotografo.videoHeight;
+  const n = Math.ceil(canvas.width / w);
+  ctx.clearRect(0, 0, canvas.width, H);
+  for (let i = 0; i < n; i++) {
+    if (versao !== versaoFotos) return;
+    await fotoEm(a + (b - a) * (i + 0.5) / n);
+    ctx.drawImage(fotografo, i * w, 0, w, H);
+  }
+}
+function pedeMiniaturas(tudo) {
+  const v = ++versaoFotos;
+  clearTimeout(pedeMiniaturas.t);
+  pedeMiniaturas.t = setTimeout(() => {
+    filaFotos = filaFotos.then(async () => {
+      if (tudo) await pintaMiniaturas(geral.querySelector('canvas'), 0, durTotal(), v);
+      await pintaMiniaturas(lt.querySelector('canvas'), jan.a, jan.b, v);
+    });
+  }, 250);
+}
+fotografo.onloadeddata = () => pedeMiniaturas(true);
+window.addEventListener('resize', () => pedeMiniaturas(true));
+new MutationObserver(() => { if (video.src && fotografo.src !== video.src) { fotografo.src = video.src; } })
+  .observe(video, {attributes: true, attributeFilter: ['src']});
+
+// ---------- prévia da figurinha ao vivo ----------
+const pf = $('#previaFig'), pctx = pf.getContext('2d');
+const TREME = [[-10, 4], [8, -6], [-4, -10], [10, 8], [-8, 10], [4, -4]];
+function pintaPrevia() {
+  if (!info) return;
+  const ehFoto = tipo === 'foto', fonte = ehFoto ? fotoEl : video;
+  if (ehFoto ? !foto || !fotoEl.naturalWidth : video.readyState < 2) return;
+  const S = pf.width, vw = ehFoto ? fotoEl.naturalWidth : video.videoWidth, vh = ehFoto ? fotoEl.naturalHeight : video.videoHeight;
+  pctx.clearRect(0, 0, S, S);
+  pctx.save();
+  if (ehFoto && efeito !== 'parada') {   // o mesmo movimento que a figurinha vai ter
+    const t = performance.now() / 1000, k = S / 512;
+    pctx.translate(S / 2, S / 2);
+    if (efeito === 'pulsando') { const s = 0.9 + 0.1 * (0.5 + 0.5 * Math.sin(2 * Math.PI * t)); pctx.scale(s, s); }
+    if (efeito === 'tremendo') { const [dx, dy] = TREME[Math.floor(t * 15) % 6]; pctx.translate(dx * k, dy * k); pctx.scale(480 / 512, 480 / 512); }
+    if (efeito === 'balancando') { pctx.rotate(-9 * Math.PI / 180 * Math.sin(2 * Math.PI * t * 15 / 20)); pctx.scale(440 / 512, 440 / 512); }
+    pctx.translate(-S / 2, -S / 2);
+  }
+  if (modo === 'cortar') {
+    const lado = crop.s * Math.min(vw, vh);
+    pctx.drawImage(fonte, crop.x * vw, crop.y * vh, lado, lado, 0, 0, S, S);
+  } else {
+    const k = S / Math.max(vw, vh);
+    pctx.drawImage(fonte, (S - vw * k) / 2, (S - vh * k) / 2, vw * k, vh * k);
+  }
+  pctx.restore();
+  const t = $('#texto').value.trim();
+  if (t) {
+    const tam = Math.max(16, Math.min(42, 420 / Math.max(t.length, 1)));
+    pctx.font = `${tam}px Impact, "Arial Black", sans-serif`;
+    pctx.textAlign = 'center'; pctx.lineJoin = 'round';
+    pctx.lineWidth = Math.max(3, tam / 7); pctx.strokeStyle = '#000'; pctx.fillStyle = '#fff';
+    const y = posTexto === 'cima' ? tam + 6 : S - 12;
+    pctx.strokeText(t, S / 2, y, S - 16); pctx.fillText(t, S / 2, y, S - 16);
+  }
+}
+function arrasta(el, onMove) {
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    const mv = ev => onMove(ev);
+    const up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  });
+}
+['pIni', 'pFim'].forEach(id => {
+  $('#' + id).addEventListener('pointerdown', () => ajustando = true);
+  ['pointerup', 'pointercancel'].forEach(t => $('#' + id).addEventListener(t, () => { ajustando = false; desenha(); }));
+});
+arrasta($('#pIni'), e => { const t = tempoDoX(e.clientX); ini = Math.min(t, fim - 0.2); if (fim - ini > maxOrig()) fim = ini + maxOrig(); limita(); pausa(); video.currentTime = ini; desenha(); });
+arrasta($('#pFim'), e => { const t = tempoDoX(e.clientX); fim = Math.max(t, ini + 0.2); if (fim - ini > maxOrig()) ini = fim - maxOrig(); limita(); pausa(); video.currentTime = fim; desenha(); });
+lt.addEventListener('pointerdown', e => { if (e.target.closest('.puxador')) return; pausa(); video.currentTime = tempoDoX(e.clientX); desenha(); });
+
+$('#marcaIni').onclick = () => { ini = video.currentTime; if (fim <= ini + 0.2 || fim - ini > maxOrig()) fim = ini + Math.min(3, maxOrig()); limita(); desenha(); };
+$('#marcaFim').onclick = () => { fim = video.currentTime; if (fim <= ini + 0.2) ini = Math.max(0, fim - 3); if (fim - ini > maxOrig()) ini = fim - maxOrig(); limita(); desenha(); };
+$('#volta').onclick = () => { pausa(); video.currentTime = Math.max(0, video.currentTime - 0.1); desenha(); };
+$('#avanca').onclick = () => { pausa(); video.currentTime = Math.min(durTotal(), video.currentTime + 0.1); desenha(); };
+
+// ---------- prévia ----------
+function pausa() { tocando = false; video.pause(); $('#tocar').textContent = '▶ Tocar trecho'; }
+$('#tocar').onclick = () => {
+  if (tocando) return pausa();
+  tocando = true; video.playbackRate = vel;
+  if (video.currentTime < ini || video.currentTime >= fim - 0.05) video.currentTime = ini;
+  video.play(); $('#tocar').textContent = '⏸ Pausar';
+};
+video.addEventListener('timeupdate', desenha);
+(function laco() {
+  if (tocando && video.currentTime >= fim) { video.currentTime = ini; video.play(); }
+  if (tocando) desenha();
+  pintaPrevia();
+  requestAnimationFrame(laco);
+})();
+$('#som').onclick = () => { video.muted = !video.muted; $('#som').textContent = video.muted ? '🔇 Mudo' : '🔊 Som'; };
+
+// ---------- quadrado de corte ----------
+function px() { return {W: palco.clientWidth, H: palco.clientHeight}; }
+function desenhaQuadro() {
+  if (!info) return;
+  const {W, H} = px();
+  if (!W || !H) return;
+  for (const k of ['x', 'y', 's']) if (!isFinite(crop[k])) crop[k] = k === 's' ? 1 : 0;
+  const lado = crop.s * Math.min(W, H);
+  crop.x = Math.max(0, Math.min(crop.x, 1 - lado / W));
+  crop.y = Math.max(0, Math.min(crop.y, 1 - lado / H));
+  Object.assign(quadro.style, {left: crop.x * W + 'px', top: crop.y * H + 'px', width: lado + 'px', height: lado + 'px'});
+  desenhaTexto();
+}
+let inicioArrasto = null;
+quadro.addEventListener('pointerdown', e => {
+  if (e.target.id === 'alca') return;
+  e.preventDefault(); try { quadro.setPointerCapture(e.pointerId); } catch {}
+  inicioArrasto = {mx: e.clientX, my: e.clientY, x: crop.x, y: crop.y};
+});
+quadro.addEventListener('pointermove', e => {
+  if (!inicioArrasto) return;
+  const {W, H} = px();
+  crop.x = inicioArrasto.x + (e.clientX - inicioArrasto.mx) / W;
+  crop.y = inicioArrasto.y + (e.clientY - inicioArrasto.my) / H;
+  desenhaQuadro();
+});
+['pointerup', 'pointercancel'].forEach(t => quadro.addEventListener(t, () => inicioArrasto = null));
+arrasta($('#alca'), e => {
+  const r = palco.getBoundingClientRect(), {W, H} = px(), m = Math.min(W, H);
+  const lx = e.clientX - r.left - crop.x * W, ly = e.clientY - r.top - crop.y * H;
+  let lado = Math.max(lx, ly, 40);
+  lado = Math.min(lado, W - crop.x * W, H - crop.y * H, m);
+  crop.s = lado / m; desenhaQuadro();
+});
+// roda do mouse / pinça aumenta e diminui o quadrado
+palco.addEventListener('wheel', e => {
+  if (modo !== 'cortar') return;
+  e.preventDefault();
+  const {W, H} = px(), m = Math.min(W, H), antes = crop.s * m;
+  crop.s = Math.max(40 / m, Math.min(1, crop.s * (e.deltaY > 0 ? 0.95 : 1.05)));
+  const depois = crop.s * m;
+  crop.x -= (depois - antes) / 2 / W; crop.y -= (depois - antes) / 2 / H;
+  desenhaQuadro();
+}, {passive: false});
+
+// texto por cima, na mesma posição em que vai sair
+function desenhaTexto() {
+  const el = $('#textoPrevia'), t = $('#texto').value.trim();
+  el.textContent = t; if (!t || !info) return;
+  const {W, H} = px();
+  let box;
+  if (modo === 'cortar') { const l = crop.s * Math.min(W, H); box = {x: crop.x * W, y: crop.y * H, l}; }
+  else { const l = Math.max(W, H); box = {x: (W - l) / 2, y: (H - l) / 2, l}; }
+  const tam = Math.min(72, Math.max(20, 72 * Math.min(1, 9 / Math.max(t.length, 1)) * 1.4)) * box.l / 512;
+  Object.assign(el.style, {left: box.x + 'px', width: box.l + 'px', fontSize: tam + 'px',
+    top: posTexto === 'cima' ? (box.y + box.l * 0.03) + 'px' : '', bottom: posTexto === 'baixo' ? (H - box.y - box.l + box.l * 0.035) + 'px' : ''});
+  el.style.top = posTexto === 'cima' ? (box.y + box.l * 0.03) + 'px' : 'auto';
+  el.style.bottom = posTexto === 'baixo' ? (H - box.y - box.l + box.l * 0.035) + 'px' : 'auto';
+}
+$('#texto').oninput = desenhaTexto;
+
+// ---------- áudio da figurinha de foto ----------
+let audioInfo = null, aIni = 0, aFim = 0, ouvindo = false;
+const aud = new Audio(), onda = $('#onda'), arquivoAudio = $('#arquivoAudio'), audioVazio = $('#audioVazio');
+aud.preload = 'auto';
+const audioMsg = (m, erro) => { $('#audioNome').innerHTML = m; $('#audioNome').style.color = erro ? 'var(--erro)' : ''; };
+$('#escolheAudio').onclick = $('#trocaAudio').onclick = () => { arquivoAudio.value = ''; arquivoAudio.click(); };
+arquivoAudio.onchange = () => arquivoAudio.files[0] && carregaAudio(arquivoAudio.files[0]);
+audioVazio.ondragover = e => { e.preventDefault(); audioVazio.classList.add('em-cima'); };
+audioVazio.ondragleave = () => audioVazio.classList.remove('em-cima');
+audioVazio.ondrop = e => { e.preventDefault(); e.stopPropagation(); audioVazio.classList.remove('em-cima'); e.dataTransfer.files[0] && carregaAudio(e.dataTransfer.files[0]); };
+
+async function carregaAudio(f, nome) {
+  nome = nome || f.name || 'áudio';
+  paraAudio();
+  $('#audioEditor').style.display = 'block'; audioVazio.style.display = 'none';
+  audioMsg('<span class="girando"></span>Lendo o áudio… ' + nome);
+  onda.style.visibility = 'hidden';
+  try {
+    const ext = (nome.split('.').pop() || 'bin').toLowerCase();
+    const r = await fetch('/enviarAudio?ext=' + encodeURIComponent(ext), {method: 'POST', body: f});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.erro);
+    audioInfo = d; aIni = 0; aFim = Math.min(d.dur, MAX);
+    aud.src = '/audio?id=' + encodeURIComponent(d.id);
+    audioMsg('🎵 ' + nome.replace(/</g, '&lt;') + ' · ' + fmtMin(d.dur));
+    onda.style.visibility = '';
+    pintaOnda(); desenhaAudio(); atualizaFazer();
+    if (foto) status('');
+  } catch (e) {
+    audioInfo = null; atualizaFazer();
+    $('#audioEditor').style.display = 'none'; audioVazio.style.display = '';
+    status('Áudio: ' + e.message, true);
+  }
+}
+
+function pintaOnda() {
+  const c = onda.querySelector('canvas'), r = c.getBoundingClientRect();
+  if (!audioInfo || !r.width) return;
+  c.width = Math.round(r.width * devicePixelRatio); c.height = Math.round(r.height * devicePixelRatio);
+  const ctx = c.getContext('2d'), p = audioInfo.onda, H = c.height, larg = c.width / p.length;
+  ctx.clearRect(0, 0, c.width, H);
+  ctx.fillStyle = '#4d7a60';
+  p.forEach((v, i) => { const h = Math.max(1.5, v * H * 0.86); ctx.fillRect(i * larg, (H - h) / 2, Math.max(1, larg - 0.6), h); });
+}
+window.addEventListener('resize', pintaOnda);
+const aDur = () => audioInfo?.dur || 1;
+function limitaAudio() {
+  const D = aDur();
+  aIni = Math.max(0, Math.min(aIni, D - 0.2));
+  aFim = Math.max(aIni + 0.2, Math.min(aFim, D));
+  if (aFim - aIni > MAX) aFim = aIni + MAX;
+}
+function desenhaAudio() {
+  if (!audioInfo) return;
+  const D = aDur(), pc = t => (t / D * 100) + '%';
+  $('#aFaixa').style.left = pc(aIni); $('#aFaixa').style.width = ((aFim - aIni) / D * 100) + '%';
+  $('#aIni').style.left = pc(aIni); $('#aFim').style.left = pc(aFim);
+  $('#aCabeca').style.left = pc(aud.currentTime || aIni);
+  $('#aCabeca').style.display = ouvindo ? '' : 'none';
+  $('#aIniT').textContent = fmtMin(aIni); $('#aFimT').textContent = fmtMin(aFim);
+  $('#aDurT').textContent = fmt(aFim - aIni);
+  $('#aAviso').textContent = aFim - aIni >= MAX - 0.05 && D > MAX ? 'máximo de 10 s' : '';
+}
+const tempoOnda = x => { const r = onda.getBoundingClientRect(); return Math.max(0, Math.min(1, (x - r.left) / r.width)) * aDur(); };
+onda.addEventListener('pointerdown', e => {
+  if (e.target.closest('.puxador')) return;
+  e.preventDefault(); paraAudio();
+  try { onda.setPointerCapture(e.pointerId); } catch {}
+  const dur = aFim - aIni, desloc = e.target.id === 'aFaixa' ? tempoOnda(e.clientX) - aIni : dur / 2;
+  const move = ev => { aIni = Math.max(0, Math.min(tempoOnda(ev.clientX) - desloc, aDur() - dur)); aFim = aIni + dur; desenhaAudio(); };
+  if (e.target.id !== 'aFaixa') move(e);
+  const up = () => { onda.removeEventListener('pointermove', move); onda.removeEventListener('pointerup', up); };
+  onda.addEventListener('pointermove', move); onda.addEventListener('pointerup', up);
+});
+arrasta($('#aIni'), e => { paraAudio(); aIni = Math.min(tempoOnda(e.clientX), aFim - 0.2); if (aFim - aIni > MAX) aFim = aIni + MAX; limitaAudio(); desenhaAudio(); });
+arrasta($('#aFim'), e => { paraAudio(); aFim = Math.max(tempoOnda(e.clientX), aIni + 0.2); if (aFim - aIni > MAX) aIni = aFim - MAX; limitaAudio(); desenhaAudio(); });
+
+function paraAudio() { ouvindo = false; aud.pause(); $('#ouvir').textContent = '▶ Ouvir trecho'; desenhaAudio(); }
+$('#ouvir').onclick = () => {
+  if (ouvindo) return paraAudio();
+  ouvindo = true; aud.currentTime = aIni; aud.play().catch(() => paraAudio());
+  $('#ouvir').textContent = '⏸ Parar';
+};
+(function lacoAudio() {
+  if (ouvindo) {
+    if (aud.currentTime >= aFim || aud.ended) { aud.currentTime = aIni; aud.play(); }  // repete, igual a figurinha
+    desenhaAudio();
+  }
+  requestAnimationFrame(lacoAudio);
+})();
+
+// gravar pelo microfone (até 10 s)
+let gravador = null, tGravacao = null;
+async function grava() {
+  const b = $('#gravar');
+  if (gravador) return gravador.stop();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
+  catch { return status('Não deu pra usar o microfone. Libere o microfone pro navegador e tente de novo.', true); }
+  paraAudio();
+  $('#audioEditor').style.display = 'none'; audioVazio.style.display = '';
+  const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(t => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+  gravador = new MediaRecorder(stream, mime ? {mimeType: mime} : {});
+  const pedacos = [], comeco = Date.now();
+  gravador.ondataavailable = e => e.data.size && pedacos.push(e.data);
+  gravador.onstop = () => {
+    clearInterval(tGravacao); stream.getTracks().forEach(t => t.stop());
+    const tipoArq = gravador.mimeType || mime || 'audio/webm';
+    gravador = null; b.classList.remove('gravando'); b.textContent = '🎙 Gravar agora';
+    carregaAudio(new Blob(pedacos, {type: tipoArq}), 'gravação.' + (tipoArq.includes('mp4') ? 'm4a' : 'webm'));
+  };
+  gravador.start(200);
+  b.classList.add('gravando');
+  const conta = () => {
+    const s = (Date.now() - comeco) / 1000;
+    b.textContent = `Gravando ${s.toFixed(1).replace('.', ',')} s · clique pra parar`;
+    if (s >= MAX) gravador?.stop();
+  };
+  conta(); tGravacao = setInterval(conta, 100);
+}
+$('#gravar').onclick = grava;
+$('#regravar').onclick = () => { $('#audioEditor').style.display = 'none'; audioVazio.style.display = ''; grava(); };
+
+// ---------- WhatsApp (figurinha com som) ----------
+let zapPronto = false, ultimo = null;
+async function zapAtualiza() {
+  try {
+    const d = await (await fetch('/zap/estado')).json();
+    const txt = {
+      conectado: `✅ conectado (número final ${d.final}). A figurinha vai pro seu chat "Eu".`,
+      qr: '📱 escaneie o QR abaixo pra conectar.',
+      conectando: '⏳ conectando…', deslogado: '⏳ gerando QR novo…',
+      bloqueado: '⛔ o WhatsApp recusou a conexão. Não insista com esse número.',
+      desligado: '⚪ desligado. Rode o instalar.command uma vez e abra pelo abrir.command.',
+    }[d.estado] || ('⚠ ' + (d.msg || d.erro || d.estado));
+    $('#zapEstado').textContent = txt;
+    $('#zapQr').style.display = d.estado === 'qr' ? '' : 'none';
+    if (d.qr) $('#zapQrImg').src = d.qr;
+    $('#zapSairWrap').style.display = d.estado === 'conectado' ? '' : 'none';
+    zapPronto = d.estado === 'conectado';
+    $('#enviarZap').disabled = !zapPronto || !ultimo?.zap?.ogg;
+    $('#enviarZap').title = !zapPronto ? 'Conecte o WhatsApp primeiro (aqui embaixo)' : '';
+  } catch { $('#zapEstado').textContent = '⚪ app fora do ar'; }
+}
+zapAtualiza(); setInterval(zapAtualiza, 2500);
+$('#zapSair').onclick = async () => {
+  if (!confirm('Desconectar o WhatsApp deste Mac?')) return;
+  await fetch('/zap/sair', {method: 'POST'}); zapAtualiza();
+};
+$('#enviarZap').onclick = async () => {
+  if (!ultimo?.zap?.ogg) return;
+  const b = $('#enviarZap'); b.disabled = true;
+  $('#zapEnvio').innerHTML = '<span class="girando"></span>Enviando…';
+  try {
+    const r = await fetch('/zap/enviar', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(ultimo.zap)});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.erro);
+    $('#zapEnvio').textContent = '✅ Enviada! Abre o chat "Eu" no WhatsApp.';
+  } catch (e) { $('#zapEnvio').textContent = '❌ ' + e.message; }
+  finally { b.disabled = !zapPronto; }
+};
+
+// ---------- fazer ----------
+$('#fazer').onclick = async () => {
+  const ehFoto = tipo === 'foto';
+  if (ehFoto ? !foto : !vid) return;
+  pausa(); paraAudio();
+  const b = $('#fazer'); b.disabled = true;
+  status('<span class="girando"></span>Fazendo a figurinha… (uns segundos)');
+  try {
+    const comum = {modo, cx: crop.x, cy: crop.y, cs: crop.s, texto: $('#texto').value, posTexto};
+    const corpo = ehFoto
+      ? {...comum, foto, audio: audioInfo?.id || null, inicio: aIni, fim: aFim, efeito}
+      : {...comum, id: vid, inicio: ini, fim, velocidade: vel};
+    const r = await fetch(ehFoto ? '/fazerFoto' : '/fazer', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(corpo)});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.erro);
+    const v = '?v=' + Date.now();
+    $('#rWebp').src = d.webp + v;
+    $('#bWebp').href = d.webp + '?baixar=1';
+    $('#rWebpInfo').textContent = `${d.kbWebp} KB · ${d.fps} quadros/s` + (d.temAudio ? ` · som de ${String(d.segundos).replace('.', ',')} s` : '') + (d.cabe ? '' : ' · ⚠ passou de 500 KB, encurte o trecho');
+    $('#rMp4').style.display = $('#bMp4').style.display = $('#rMp4Info').style.display = d.mp4 ? '' : 'none';
+    if (d.mp4) {
+      $('#rMp4').src = d.mp4 + v;
+      $('#bMp4').href = d.mp4 + '?baixar=1';
+      $('#rMp4Info').textContent = `${d.kbMp4} KB` + (d.temAudio ? ' · com som' : ' · sem som (o vídeo original não tinha)');
+    } else $('#rMp4').removeAttribute('src');
+    ultimo = d;
+    $('#zapEnvio').textContent = d.zap.ogg ? '' : ehFoto ? 'Sem áudio escolhido, então não dá pra mandar com som (baixe o .webp).' : 'Esse vídeo não tem som, então não dá pra mandar com som.';
+    $('#enviarZap').disabled = !zapPronto || !d.zap.ogg;
+    $('#resultado').style.display = 'block';
+    status(d.cabe ? '✅ Pronto!' : '⚠ Ficou pesada demais pro WhatsApp. Diminua o trecho e tente de novo.', !d.cabe);
+    if (window.innerWidth < 860) $('#resultado').scrollIntoView({behavior: 'smooth'});
+  } catch (e) {
+    status('Deu ruim: ' + e.message, true);
+  } finally { b.disabled = false; }
+};
+</script>
+</body>
+</html>

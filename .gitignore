@@ -1,0 +1,20 @@
+# NUNCA suba isso: é o login do seu WhatsApp
+zap/sessao/
+**/sessao/
+auth_info*/
+
+# suas figurinhas e os arquivos que você mandou
+figurinhas/
+trabalho/
+
+# coisas instaladas (cada um instala com o instalar.command)
+.venv/
+zap/node_modules/
+node_modules/
+__pycache__/
+*.pyc
+
+# sistema
+.DS_Store
+.env
+*.log
