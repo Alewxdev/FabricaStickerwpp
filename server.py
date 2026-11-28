@@ -625,8 +625,9 @@ if __name__ == "__main__":
         import threading
         threading.Thread(target=vigia, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", PORTA), H)
-    print(f"Figurinhas rodando em http://localhost:{PORTA}")
-    print("Pra parar: Ctrl+C")
+    if os.environ.get("FIGURINHA_FECHA_JUNTO") != "1":
+        print(f"Figurinhas rodando em http://localhost:{PORTA}")
+        print("Pra parar: Ctrl+C")
     if "--sem-abrir" not in sys.argv:
         import webbrowser
         webbrowser.open(f"http://localhost:{PORTA}")

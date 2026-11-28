@@ -1,0 +1,29 @@
+name: 🐞 Deu problema
+description: Algo não funcionou na Fábrica de Figurinhas
+labels: [problema]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por avisar! ⚠️ **Não coloque dados pessoais** (número de telefone, nome, fotos pessoais).
+        **Nunca** mande arquivos da pasta `zap/sessao`: é o login do seu WhatsApp.
+  - type: dropdown
+    id: sistema
+    attributes:
+      label: Qual o seu sistema?
+      options: [Windows 10, Windows 11, Mac (Intel), Mac (M1/M2/M3/M4…), Linux, Outro]
+    validations:
+      required: true
+  - type: textarea
+    id: oque
+    attributes:
+      label: O que aconteceu?
+      description: O que você fez, o que esperava e o que apareceu.
+    validations:
+      required: true
+  - type: textarea
+    id: janela
+    attributes:
+      label: O que aparece na janela preta (Terminal)?
+      description: Copie e cole as últimas linhas. Apague antes qualquer coisa pessoal (ex. o seu nome de usuário nos caminhos).
+      render: text

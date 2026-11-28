@@ -54,7 +54,8 @@ def pergunta(t):
 
 
 def roda(cmd, **kw):
-    print(cor("2", "  $ " + " ".join(cmd)))
+    if os.environ.get("FIG_DETALHES") == "1":  # mostra os comandos (pra quem quer ver/depurar)
+        print(cor("2", "  $ " + " ".join(cmd)))
     return subprocess.run(cmd, **kw).returncode == 0
 
 
@@ -117,6 +118,21 @@ def prepara_python():
         f.write(assinatura)
     ok("bibliotecas de Python")
     return py
+
+
+def atualiza_baixador(py):
+    """O YouTube muda direto e o yt-dlp precisa acompanhar: atualiza sozinho uma vez por semana."""
+    marca = os.path.join(FERR if PORTATIL else os.path.join(PASTA, ".venv"), ".yt-dlp-atualizado")
+    try:
+        if os.path.exists(marca) and time.time() - os.path.getmtime(marca) < 7 * 86400:
+            return
+        print("Conferindo se o baixador do YouTube tem atualização…")
+        if subprocess.run([py, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--upgrade",
+                           "yt-dlp", "yt-dlp-ejs"], capture_output=True, timeout=180).returncode == 0:
+            with open(marca, "w") as f:
+                f.write(time.ctime())
+    except Exception:
+        pass  # sem internet agora: tenta na próxima vez
 
 
 # ------------------------------------------------------------------ Node (pra ponte do WhatsApp)
@@ -244,6 +260,7 @@ def main():
         webbrowser.open(f"http://localhost:{PORTA}")
         return
     py = prepara_python()
+    atualiza_baixador(py)
     ffmpeg = confere_ffmpeg(py)
     ok("ffmpeg")
     node = acha_node(py)
