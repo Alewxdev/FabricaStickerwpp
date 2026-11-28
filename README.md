@@ -126,17 +126,16 @@ Também dá pra baixar o arquivo `.webp` (a figurinha sem som) e o `.mp4` (o ví
 
 Não achou a solução? [Abra uma "issue" aqui](https://github.com/Alewxdev/FabricaStickerwpp/issues/new/choose) contando o que aconteceu (sem mandar dados pessoais).
 
-## 🔒 Privacidade e segurança
+## 🔒 É seguro?
 
-- **Tudo roda no seu computador.** O app não manda suas fotos, vídeos ou áudios pra servidor nenhum. A única coisa enviada é a figurinha pronta, pro seu próprio WhatsApp.
-- **Só você acessa.** O app só aceita conexões do próprio computador e recusa pedidos de outros sites.
-- **Seu WhatsApp:** o app **só envia pra você mesmo** e **não lê suas conversas**. Não existe código no app que leia mensagens. O login fica salvo na pasta `zap/sessao` (**não compartilhe essa pasta**). Pra desconectar, clique em **Desconectar** no app ou, no celular, em **Aparelhos conectados**.
-- **O que o app baixa na primeira vez**, sempre de fontes oficiais, sem pedir senha de administrador e só dentro da pasta do app:
-  - o [Python portátil da Astral](https://github.com/astral-sh/python-build-standalone), conferido pela assinatura SHA-256;
-  - o [Node.js](https://nodejs.org), também conferido pelo SHA-256, só se o seu computador não tiver;
-  - as bibliotecas do app, pelo `pip` e pelo `npm`.
+Sim. O app foi feito pra ser usado com tranquilidade:
 
-  Pra desinstalar, é só apagar a pasta.
+- **Tudo acontece no seu computador.** Suas fotos, vídeos e áudios não vão pra nenhum servidor.
+- **Só você usa.** Ninguém da internet ou da sua rede consegue acessar o app.
+- **O app não lê suas conversas** e só manda figurinhas **pra você mesmo**.
+- **Não mexe no resto do computador** e não pede senha de administrador. Tudo fica dentro da pasta do app. Pra desinstalar, é só apagar a pasta.
+
+Pra desconectar o WhatsApp, clique em **Desconectar** no app ou, no celular, vá em **Aparelhos conectados**. Não compartilhe a pasta do app depois de conectar, porque ela guarda o seu login.
 
 ### ⚠️ Aviso importante sobre o WhatsApp
 
@@ -147,21 +146,6 @@ Sem conectar o WhatsApp, o resto funciona normalmente: você baixa o `.webp` e o
 Use o download do YouTube só com vídeos que você tem direito de usar.
 
 ---
-
-## 🛠️ Para quem programa
-
-<details>
-<summary>Como o projeto funciona por dentro</summary>
-
-- `abrir-windows.bat` / `abrir-mac.command` / `abrir-linux.sh`: baixam um Python 3.12 portátil (com o SHA-256 fixado no script) pra `.ferramentas/` e chamam o `iniciar.py`.
-- `iniciar.py`: instala `requirements.txt` (Pillow, imageio-ffmpeg com o ffmpeg dentro, yt-dlp), baixa o Node 22 LTS se não houver um Node 20+, roda `npm ci` em `zap/` e sobe o servidor junto com a ponte do WhatsApp. Opções: `--so-instalar`, `--reinstalar`, `--sem-navegador`, `--sim`. Use `FIG_DETALHES=1` pra ver os comandos.
-- `server.py`: servidor HTTP local (só `127.0.0.1`, confere `Host` e `Origin`) que corta e converte com o ffmpeg e monta o `.webp` com o Pillow.
-- `zap/enviar.mjs`: ponte com o WhatsApp (Baileys). Só aceita pedidos do `server.py`, que usa uma senha aleatória criada a cada execução. Só envia pro próprio número e não tem nenhum handler de mensagens recebidas.
-- `zap/figurinha-som.mjs`: monta a mensagem de figurinha com som. Foi adaptado de [whatsapp-figurinhas-com-som](https://github.com/coelhobugado/whatsapp-figurinhas-com-som) (MIT).
-- Portas: `FIGURINHA_PORTA` (padrão 8790) e `FIGURINHA_PORTA_ZAP` (padrão 8791).
-- Testes: `testes/teste_rapido.py` (figurinhas e segurança) e `testes/teste_abrir.py` (abre e fecha o app). Rodam no GitHub Actions em Windows, Mac e Linux (x86_64 e ARM64).
-
-</details>
 
 ## 📄 Licença
 

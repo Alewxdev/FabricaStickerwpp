@@ -309,8 +309,9 @@ let vid = null, info = null, ini = 0, fim = 0;
 let crop = {x: 0, y: 0, s: 1};          // x,y em fração da largura/altura; s = lado / menor lado
 let modo = 'cortar', posTexto = 'baixo', vel = 1, tocando = false;
 
+const esc = t => String(t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
 const fmt = t => t.toFixed(1).replace('.', ',') + ' s';
-const status = (msg, erro) => { const el = $('#status'); el.innerHTML = msg; el.className = erro ? 'erro' : ''; };
+const status = (msg, erro) => { const el = $('#status'); el.innerHTML = erro ? esc(msg) : msg; el.className = erro ? 'erro' : ''; };
 
 // ---------- grupos de botões ----------
 function grupo(sel, cb) {
@@ -372,7 +373,7 @@ async function carrega(f) {
     return carregaFoto(f);
   }
   $('#resultado').style.display = 'none';
-  soltar.innerHTML = '<b><span class="girando"></span>Mandando o vídeo…</b><small>' + f.name + '</small>';
+  soltar.innerHTML = '<b><span class="girando"></span>Mandando o vídeo…</b><small>' + esc(f.name) + '</small>';
   try {
     const ext = (f.name.split('.').pop() || 'mp4').toLowerCase();
     const r = await fetch('/enviar?ext=' + encodeURIComponent(ext), {method: 'POST', body: f});
@@ -387,7 +388,7 @@ async function carrega(f) {
 
 async function carregaFoto(f) {
   $('#resultado').style.display = 'none';
-  soltar.innerHTML = '<b><span class="girando"></span>Mandando a foto…</b><small>' + f.name + '</small>';
+  soltar.innerHTML = '<b><span class="girando"></span>Mandando a foto…</b><small>' + esc(f.name) + '</small>';
   try {
     const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
     const r = await fetch('/enviarFoto?ext=' + encodeURIComponent(ext), {method: 'POST', body: f});
@@ -725,7 +726,7 @@ async function carregaAudio(f, nome) {
   nome = nome || f.name || 'áudio';
   paraAudio();
   $('#audioEditor').style.display = 'block'; audioVazio.style.display = 'none';
-  audioMsg('<span class="girando"></span>Lendo o áudio… ' + nome);
+  audioMsg('<span class="girando"></span>Lendo o áudio… ' + esc(nome));
   onda.style.visibility = 'hidden';
   try {
     const ext = (nome.split('.').pop() || 'bin').toLowerCase();
@@ -734,7 +735,7 @@ async function carregaAudio(f, nome) {
     if (!r.ok) throw new Error(d.erro);
     audioInfo = d; aIni = 0; aFim = Math.min(d.dur, MAX);
     aud.src = '/audio?id=' + encodeURIComponent(d.id);
-    audioMsg('🎵 ' + nome.replace(/</g, '&lt;') + ' · ' + fmtMin(d.dur));
+    audioMsg('🎵 ' + esc(nome) + ' · ' + fmtMin(d.dur));
     onda.style.visibility = '';
     pintaOnda(); desenhaAudio(); atualizaFazer();
     if (foto) status('');
