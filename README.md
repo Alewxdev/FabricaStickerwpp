@@ -121,7 +121,7 @@ Também dá pra baixar o arquivo `.webp` (a figurinha sem som) e o `.mp4` (o ví
 | "O app já está aberto" | Ele já está rodando em outra janela; o navegador abre nele. |
 | O QR não aparece | Espere uns segundos. Se não vier, feche a janela do app e abra de novo. |
 | "O WhatsApp recusou a conexão" | **Pare de tentar com esse número** (veja o aviso abaixo). |
-| O link do YouTube não baixa | O app atualiza o baixador sozinho uma vez por semana. Se continuar falhando, feche o app, apague a pasta `.ferramentas` (dentro da pasta do app) e abra de novo. Ele reinstala tudo atualizado. |
+| O link do YouTube não baixa | O app atualiza o baixador sozinho uma vez por semana. Se continuar falhando, feche o app, apague a pasta `.ferramentas` (dentro da pasta do app) e abra de novo. Ele reinstala tudo atualizado. No Mac ela fica escondida: aperte **⌘ Cmd + Shift + .** na pasta pra ver. No Linux, **Ctrl + H**. |
 | A figurinha passou de 500 KB | Escolha um trecho menor ou um quadrado mais simples. |
 
 Não achou a solução? [Abra uma "issue" aqui](https://github.com/Alewxdev/FabricaStickerwpp/issues/new/choose) contando o que aconteceu (sem mandar dados pessoais).
