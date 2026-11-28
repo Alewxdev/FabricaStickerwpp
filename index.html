@@ -383,11 +383,14 @@ const fotoEl = $('#foto');
 const textoSoltar = () => tipo === 'foto'
   ? '<b>Arrasta a foto aqui</b><small>ou clica pra escolher (jpg, png, heic do iPhone…)</small>'
   : '<b>Arrasta o vídeo aqui</b><small>ou clica pra escolher (mp4, mov, webm…)</small>';
+let carregando = 0;   // vídeo/foto/áudio ainda chegando: não deixa fazer com o arquivo anterior
 function atualizaFazer() {
   const b = $('#fazer');
+  if (carregando > 0) { b.disabled = true; b.textContent = 'Carregando…'; return; }
   b.disabled = tipo === 'foto' ? !foto : !vid;
   b.textContent = tipo === 'foto' && foto && !audioInfo ? 'Fazer figurinha (sem som)' : 'Fazer figurinha';
 }
+const enquantoCarrega = fn => async (...a) => { carregando++; atualizaFazer(); try { return await fn(...a); } finally { carregando--; atualizaFazer(); } };
 function reseta() {
   pausa(); paraAudio();
   $('#palco-wrap').style.display = 'none'; $('#trechoVideo').style.display = 'none';
@@ -468,7 +471,7 @@ $('#linkForm').onsubmit = async ev => {
   ev.preventDefault();
   const url = $('#link').value.trim();
   if (!url) return;
-  const b = $('#linkBotao'); b.disabled = true;
+  const b = $('#linkBotao'); b.disabled = true; carregando++; atualizaFazer();
   $('#resultado').style.display = 'none';
   $('#linkStatus').innerHTML = '<span class="girando"></span>Baixando do YouTube… (vídeo longo demora mais)';
   try {
@@ -480,7 +483,7 @@ $('#linkForm').onsubmit = async ev => {
     $('#linkStatus').textContent = d.titulo ? '▶ ' + d.titulo : '';
   } catch (e) {
     $('#linkStatus').textContent = '❌ ' + e.message;
-  } finally { b.disabled = false; }
+  } finally { b.disabled = false; carregando--; atualizaFazer(); }
 };
 
 function mostra(d, arquivoOuBlob, comeco) {
@@ -798,6 +801,8 @@ async function carregaAudio(f, nome) {
     status('Áudio: ' + e.message, true);
   }
 }
+
+carrega = enquantoCarrega(carrega); carregaFoto = enquantoCarrega(carregaFoto); carregaAudio = enquantoCarrega(carregaAudio);
 
 function pintaOnda() {
   const c = onda.querySelector('canvas'), r = c.getBoundingClientRect();

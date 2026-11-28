@@ -45,8 +45,10 @@ try:
     assert app.poll() is None, "o iniciar.py fechou sozinho"
 
     with sync_playwright() as pw:
-        nav = pw.chromium.launch()
-        pag = nav.new_page(viewport={"width": 1366, "height": 768})
+        # microfone falso (o Chromium gera um som de teste), sem pedir permissão
+        nav = pw.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
+        ctx = nav.new_context(viewport={"width": 1366, "height": 768}, permissions=["microphone"])
+        pag = ctx.new_page()
         pag.on("pageerror", lambda e: erros_js.append(str(e)))
         pag.goto(f"http://localhost:{PORTA}/")
         print("  ✓ página abriu no navegador", flush=True)
@@ -80,6 +82,23 @@ try:
         gerados += [pag.get_attribute("#rWebp", "src"), pag.get_attribute("#rMp4", "src")]
         assert "som de" in info, f"foto: figurinha sem som? {info!r}"
         print(f"  ✓ figurinha de foto + áudio pela página ({time.time() - t0:.1f}s · {info})", flush=True)
+        # 3) gravando o áudio pelo microfone
+        t0 = time.time()
+        pag.click("#regravar")
+        pag.wait_for_function("document.querySelector('#gravar').classList.contains('gravando')", timeout=20_000)
+        time.sleep(2.2)
+        pag.click("#gravar")
+        pag.wait_for_function("/gravação\\.\\w+ · /.test(document.querySelector('#audioNome').textContent)", timeout=120_000)
+        pag.wait_for_function("document.querySelector('#fazer').textContent.trim() === 'Fazer figurinha'", timeout=60_000)
+        pag.click("#fazer")
+        pag.wait_for_function("/Pronto|Deu ruim/.test(document.querySelector('#status').textContent)", timeout=240_000)
+        st = pag.inner_text("#status")
+        assert "Pronto" in st, f"gravação: {st!r}"
+        info = pag.inner_text("#rWebpInfo")
+        assert "som de" in info, f"gravação: figurinha sem som? {info!r}"
+        import re
+        assert re.search(r"som de [1-3](,\d)? s", info), f"gravação: usou o áudio errado (gravei ~2 s): {info!r}"
+        print(f"  ✓ figurinha com áudio gravado no microfone ({time.time() - t0:.1f}s · {info})", flush=True)
         nav.close()
     assert not erros_js, f"erros de JavaScript na página: {erros_js}"
     print("  ✓ nenhum erro de JavaScript na página")
