@@ -311,6 +311,57 @@ let modo = 'cortar', posTexto = 'baixo', vel = 1, tocando = false;
 
 const esc = t => String(t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
 const fmt = t => t.toFixed(1).replace('.', ',') + ' s';
+// ---------- conversa com o app: só pedidos curtos, que se repetem sozinhos ----------
+// Antivírus (ex.: McAfee) às vezes cortam conexões até em localhost (WinError 10053).
+const espera = ms => new Promise(r => setTimeout(r, ms));
+const novoId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()) + Date.now()).replace(/[^0-9a-f]/g, '').padEnd(32, '0').slice(0, 32);
+async function pede(url, opts = {}, tentativas = 6) {
+  for (let i = 0; ; i++) {
+    let r;
+    try { r = await fetch(url, {cache: 'no-store', ...opts}); }
+    catch (e) {   // conexão cortada/recusada: tenta de novo
+      if (i >= tentativas) throw new Error('o app não respondeu. Veja se a janela preta ainda está aberta.');
+      await espera(500 * (i + 1)); continue;
+    }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.erro || ('erro ' + r.status));
+    return d;
+  }
+}
+async function tarefa(rota, dados, aoAndar) {
+  const jid = novoId();
+  await pede(rota + '?job=' + jid, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(dados)});
+  const t0 = Date.now();
+  for (let falhas = 0; ; ) {
+    await espera(700);
+    let d;
+    try { d = await pede('/job?id=' + jid, {}, 2); falhas = 0; }
+    catch (e) {
+      if (/não existe mais/.test(e.message)) throw e;
+      if (++falhas > 40) throw e;   // ~1 min sem conseguir falar com o app
+      continue;
+    }
+    if (d.estado === 'pronto') return d.resultado;
+    if (d.estado === 'erro') throw new Error(d.erro);
+    aoAndar && aoAndar(d.etapa || '', Math.round((Date.now() - t0) / 1000));
+  }
+}
+async function envia(arquivo, nome, tipo, aoAndar) {   // em pedaços de 4 MB
+  const up = novoId(), P = 4 << 20, n = Math.max(1, Math.ceil(arquivo.size / P));
+  const ext = ((nome || '').split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin';
+  for (let i = 0; i < n; i++) {
+    await pede(`/parte?up=${up}&ext=${ext}&i=${i}`, {method: 'POST', body: arquivo.slice(i * P, (i + 1) * P)}, 8);
+    aoAndar && aoAndar(Math.round((i + 1) / n * 100));
+  }
+  return tarefa('/fim', {up, tipo});
+}
+async function pegaBlob(url, tentativas = 5) {
+  for (let i = 0; ; i++) {
+    try { const r = await fetch(url); if (r.ok) return await r.blob(); throw new Error('erro ' + r.status); }
+    catch (e) { if (i >= tentativas) throw new Error('não consegui abrir o vídeo baixado.'); await espera(600 * (i + 1)); }
+  }
+}
+
 const status = (msg, erro) => { const el = $('#status'); el.innerHTML = erro ? esc(msg) : msg; el.className = erro ? 'erro' : ''; };
 
 // ---------- grupos de botões ----------
@@ -375,10 +426,8 @@ async function carrega(f) {
   $('#resultado').style.display = 'none';
   soltar.innerHTML = '<b><span class="girando"></span>Mandando o vídeo…</b><small>' + esc(f.name) + '</small>';
   try {
-    const ext = (f.name.split('.').pop() || 'mp4').toLowerCase();
-    const r = await fetch('/enviar?ext=' + encodeURIComponent(ext), {method: 'POST', body: f});
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.erro);
+    const d = await envia(f, f.name, 'video', pct =>
+      soltar.innerHTML = '<b><span class="girando"></span>Mandando o vídeo… ' + pct + '%</b><small>' + esc(f.name) + '</small>');
     mostra(d, f, 0);
   } catch (e) {
     soltar.innerHTML = textoSoltar();
@@ -390,11 +439,10 @@ async function carregaFoto(f) {
   $('#resultado').style.display = 'none';
   soltar.innerHTML = '<b><span class="girando"></span>Mandando a foto…</b><small>' + esc(f.name) + '</small>';
   try {
-    const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
-    const r = await fetch('/enviarFoto?ext=' + encodeURIComponent(ext), {method: 'POST', body: f});
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.erro);
-    await new Promise((ok, falha) => { fotoEl.onload = ok; fotoEl.onerror = () => falha(new Error('o navegador não abriu a foto')); fotoEl.src = '/foto?id=' + encodeURIComponent(d.id); });
+    const d = await envia(f, f.name, 'foto', pct =>
+      soltar.innerHTML = '<b><span class="girando"></span>Mandando a foto… ' + pct + '%</b><small>' + esc(f.name) + '</small>');
+    const fotoBlob = await pegaBlob('/foto?id=' + encodeURIComponent(d.id));
+    await new Promise((ok, falha) => { fotoEl.onload = ok; fotoEl.onerror = () => falha(new Error('o navegador não abriu a foto')); fotoEl.src = URL.createObjectURL(fotoBlob); });
     foto = d.id; info = d;
     video.pause(); video.style.display = 'none'; fotoEl.style.display = '';
     palco.style.aspectRatio = d.w + ' / ' + d.h;
@@ -424,11 +472,10 @@ $('#linkForm').onsubmit = async ev => {
   $('#resultado').style.display = 'none';
   $('#linkStatus').innerHTML = '<span class="girando"></span>Baixando do YouTube… (vídeo longo demora mais)';
   try {
-    const r = await fetch('/link', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url})});
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.erro);
+    const d = await tarefa('/link', {url}, (etapa, seg) =>
+      $('#linkStatus').innerHTML = '<span class="girando"></span>' + esc(etapa || 'Baixando do YouTube…') + ' ' + seg + ' s');
     $('#linkStatus').innerHTML = '<span class="girando"></span>Abrindo o vídeo…';
-    const blob = await (await fetch('/video?id=' + encodeURIComponent(d.id))).blob();
+    const blob = await pegaBlob('/video?id=' + encodeURIComponent(d.id));
     mostra(d, blob, d.inicio || 0);
     $('#linkStatus').textContent = d.titulo ? '▶ ' + d.titulo : '';
   } catch (e) {
@@ -441,7 +488,16 @@ function mostra(d, arquivoOuBlob, comeco) {
     vid = d.id; info = d;
     palco.style.aspectRatio = d.w + ' / ' + d.h;
     video.src = URL.createObjectURL(arquivoOuBlob);
-    video.onerror = () => { video.onerror = null; video.src = '/previa?id=' + vid; };
+    video.onerror = async () => {
+      video.onerror = null;
+      const id = vid;
+      try {
+        status('<span class="girando"></span>Preparando a prévia desse vídeo…');
+        await tarefa('/previa', {id}, (etapa, seg) => status('<span class="girando"></span>Preparando a prévia desse vídeo… ' + seg + ' s'));
+        const b = await pegaBlob('/previa?id=' + encodeURIComponent(id));
+        if (vid === id) { video.src = URL.createObjectURL(b); status(''); }
+      } catch (e) { status('Não consegui mostrar a prévia: ' + e.message, true); }
+    };
     video.style.display = ''; fotoEl.style.display = 'none';
     soltar.style.display = 'none';
     $('#linkForm').style.display = 'none';
@@ -729,12 +785,9 @@ async function carregaAudio(f, nome) {
   audioMsg('<span class="girando"></span>Lendo o áudio… ' + esc(nome));
   onda.style.visibility = 'hidden';
   try {
-    const ext = (nome.split('.').pop() || 'bin').toLowerCase();
-    const r = await fetch('/enviarAudio?ext=' + encodeURIComponent(ext), {method: 'POST', body: f});
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.erro);
+    const d = await envia(f, nome, 'audio', pct => audioMsg('<span class="girando"></span>Lendo o áudio… ' + pct + '% ' + esc(nome)));
     audioInfo = d; aIni = 0; aFim = Math.min(d.dur, MAX);
-    aud.src = '/audio?id=' + encodeURIComponent(d.id);
+    aud.src = URL.createObjectURL(await pegaBlob('/audio?id=' + encodeURIComponent(d.id)));
     audioMsg('🎵 ' + esc(nome) + ' · ' + fmtMin(d.dur));
     onda.style.visibility = '';
     pintaOnda(); desenhaAudio(); atualizaFazer();
@@ -886,9 +939,7 @@ $('#enviarZap').onclick = async () => {
   const b = $('#enviarZap'); b.disabled = true;
   $('#zapEnvio').innerHTML = '<span class="girando"></span>Enviando…';
   try {
-    const r = await fetch('/zap/enviar', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(ultimo.zap)});
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.erro);
+    await tarefa('/zap/enviar', ultimo.zap);
     $('#zapEnvio').innerHTML = '✅ Enviada! No celular, abra a conversa <b>com você mesmo</b> (seu nome, "Você" ou "Eu"), toque na figurinha → <b>Adicionar aos favoritos</b>.';
   } catch (e) { $('#zapEnvio').textContent = '❌ ' + e.message; }
   finally { b.disabled = false; }
@@ -900,36 +951,24 @@ $('#fazer').onclick = async () => {
   if (ehFoto ? !foto : !vid) return;
   pausa(); paraAudio();
   const b = $('#fazer'); b.disabled = true;
-  const t0 = Date.now();
-  const relogio = setInterval(() => {
-    const seg = Math.round((Date.now() - t0) / 1000);
-    status('<span class="girando"></span>Fazendo a figurinha… ' + seg + ' s' +
-      (seg >= 20 ? '<br><small>Computador mais lento demora um pouco mais. Não feche a janela preta.</small>' : ''));
-  }, 1000);
-  status('<span class="girando"></span>Fazendo a figurinha… 0 s');
+  const andou = (etapa, seg) => status('<span class="girando"></span>' + esc(etapa || 'Fazendo a figurinha…') + ' ' + seg + ' s' +
+    (seg >= 20 ? '<br><small>Computador mais lento demora um pouco mais. Não feche a janela preta.</small>' : ''));
+  andou('', 0);
   try {
     const comum = {modo, cx: crop.x, cy: crop.y, cs: crop.s, texto: $('#texto').value, posTexto};
     const corpo = ehFoto
       ? {...comum, foto, audio: audioInfo?.id || null, inicio: aIni, fim: aFim, efeito}
       : {...comum, id: vid, inicio: ini, fim, velocidade: vel};
-    let r;
-    try {
-      r = await fetch(ehFoto ? '/fazerFoto' : '/fazer', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(corpo),
-        signal: AbortSignal.timeout ? AbortSignal.timeout(660000) : undefined});
-    } catch (erro) {
-      throw new Error(erro.name === 'TimeoutError' ? 'demorou demais. Tente um trecho menor ou feche e abra o app de novo.'
-        : 'o app não respondeu. Veja se a janela preta ainda está aberta.');
-    }
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.erro);
-    const v = '?v=' + Date.now();
-    $('#rWebp').src = d.webp + v;
-    $('#bWebp').href = d.webp + '?baixar=1';
+    const d = await tarefa(ehFoto ? '/fazerFoto' : '/fazer', corpo, andou);
+    const webpUrl = URL.createObjectURL(await pegaBlob(d.webp + '?v=' + Date.now()));
+    $('#rWebp').src = webpUrl;
+    $('#bWebp').href = webpUrl; $('#bWebp').download = d.zap.webp;
     $('#rWebpInfo').textContent = `${d.kbWebp} KB · ${d.fps} quadros/s` + (d.temAudio ? ` · som de ${String(d.segundos).replace('.', ',')} s` : '') + (d.cabe ? '' : ' · ⚠ passou de 500 KB, encurte o trecho');
     $('#rMp4').style.display = $('#bMp4').style.display = $('#rMp4Info').style.display = d.mp4 ? '' : 'none';
     if (d.mp4) {
-      $('#rMp4').src = d.mp4 + v;
-      $('#bMp4').href = d.mp4 + '?baixar=1';
+      const mp4Url = URL.createObjectURL(await pegaBlob(d.mp4 + '?v=' + Date.now()));
+      $('#rMp4').src = mp4Url;
+      $('#bMp4').href = mp4Url; $('#bMp4').download = d.mp4.split('/').pop();
       $('#rMp4Info').textContent = `${d.kbMp4} KB` + (d.temAudio ? ' · com som' : ' · sem som (o vídeo original não tinha)');
     } else $('#rMp4').removeAttribute('src');
     ultimo = d;
@@ -940,7 +979,7 @@ $('#fazer').onclick = async () => {
     if (window.innerWidth < 860) $('#resultado').scrollIntoView({behavior: 'smooth'});
   } catch (e) {
     status('Deu ruim: ' + e.message, true);
-  } finally { clearInterval(relogio); b.disabled = false; }
+  } finally { b.disabled = false; }
 };
 </script>
 </body>

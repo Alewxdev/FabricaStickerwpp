@@ -67,3 +67,4 @@ jobs:
           "$PY" -m pip install -q --disable-pip-version-check playwright
           if [ "$RUNNER_OS" = "Linux" ]; then "$PY" -m playwright install --with-deps chromium; else "$PY" -m playwright install chromium; fi
           "$PY" testes/teste_navegador.py
+          "$PY" testes/teste_conexao_cortada.py

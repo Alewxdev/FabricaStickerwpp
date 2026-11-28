@@ -236,7 +236,7 @@ def salva_webp(quadros, ms, destino):
     return False, round(1000 / (ms * passo))
 
 
-def fazer(p):
+def fazer(p, etapa=lambda s: None):
     origem = os.path.join(TRAB, p["id"])
     if not re.fullmatch(r"[0-9a-f]{32}\.\w{1,5}", p["id"]) or not os.path.exists(origem):
         raise RuntimeError("Vídeo não encontrado, mande de novo.")
@@ -254,6 +254,7 @@ def fazer(p):
         png_texto(p.get("texto", ""), p.get("posTexto", "baixo"), txt)
         entrada = ["-ss", f"{ini:.3f}", "-t", f"{dur_orig:.3f}", "-i", origem, "-i", txt]
 
+        etapa("Cortando o vídeo…")
         # 1) vídeo com som (quadrado, fundo preto se for "inteiro")
         mp4 = os.path.join(SAIDA, f"{nome}-video.mp4")
         filtro = filtro_video(p, info, None) + ";[v]format=yuv420p[vo]"
@@ -285,9 +286,11 @@ def fazer(p):
 
         # 2) figurinha animada .webp (sem som), espremendo até caber em 500 KB
         webp = os.path.join(SAIDA, f"{nome}-figurinha.webp")
+        etapa("Separando os quadros…")
         todos = quadros_do_video(entrada, filtro_video(p, info, 15), int(MAX_DUR * 15))
         if not todos:
             raise RuntimeError("Não saiu nenhum quadro desse trecho.")
+        etapa("Montando a figurinha…")
         ok, fps = salva_webp(todos, round(1000 / 15), webp)
         tam = os.path.getsize(webp)
         return {
@@ -378,7 +381,7 @@ def quadros_efeito(base, efeito):
     return quadros, round(1000 / 15)
 
 
-def fazer_foto(p):
+def fazer_foto(p, etapa=lambda s: None):
     foto = os.path.join(TRAB, str(p.get("foto", "")))
     if not re.fullmatch(ID_OK, p.get("foto", "")) or not os.path.exists(foto):
         raise RuntimeError("Foto não encontrada, mande de novo.")
@@ -437,6 +440,7 @@ def fazer_foto(p):
                   "-map", "[v]", "-map", "1:a", "-t", f"{dur:.3f}", *VIDEO, "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", mp4])
 
         webp = os.path.join(SAIDA, f"{nome}-figurinha.webp")
+        etapa("Montando a figurinha…")
         ok, _ = salva_webp(quadros, ms, webp)
         return {
             "webp": "/saida/" + os.path.basename(webp), "mp4": "/saida/" + os.path.basename(mp4) if mp4 else None,
@@ -462,13 +466,14 @@ def tempo_do_link(q):
     return h * 3600 + mi * 60 + s
 
 
-def baixa_link(url):
+def baixa_link(url, etapa=lambda s: None):
     """Baixa um vídeo do YouTube (até 720p, H.264 + AAC) com o yt-dlp e devolve como se fosse enviado."""
     url = url.strip()
     p = urlparse(url if "://" in url else "https://" + url)
     if p.scheme not in ("http", "https") or (p.hostname or "").lower() not in HOSTS_YT:
         raise RuntimeError("Cole um link do YouTube (youtube.com ou youtu.be).")
     url = p.geturl()
+    etapa("Baixando do YouTube… (vídeo longo demora mais)")
     vid = f"{uuid.uuid4().hex}.mp4"
     destino = os.path.join(TRAB, vid)
     node = shutil.which("node") or next(iter(glob.glob(os.path.join(PASTA, ".ferramentas", "node*", "bin", "node"))
@@ -511,6 +516,100 @@ def zap(metodo, caminho, dados=None):
         return 503, {"estado": "desligado", "erro": "A ponte do WhatsApp não está rodando (abra pelo abrir.command)."}
 
 
+# ───────────────────────── tarefas em segundo plano
+# Nenhum pedido do navegador fica aberto muito tempo: antivírus (ex.: McAfee) e afins derrubam
+# conexões longas até em localhost (WinError 10053). O navegador inicia a tarefa e pergunta
+# "já terminou?" com pedidos curtinhos, repetindo sozinho se algum cair.
+import threading, traceback
+JOBS, UPS, TRAVA = {}, {}, threading.Lock()
+LOG = os.path.join(TRAB, "erros.log")
+HEX32 = r"[0-9a-f]{32}"
+
+
+def registra_erro(onde, e):
+    try:
+        if os.path.exists(LOG) and os.path.getsize(LOG) > 2_000_000:
+            os.replace(LOG, LOG + ".antigo")
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} · {onde}\n{''.join(traceback.format_exception(e))}")
+    except OSError:
+        pass
+
+
+def amigavel(e):
+    if isinstance(e, (ConnectionError, TimeoutError)):
+        return "A conexão foi cortada no meio. Tente de novo (se repetir, o antivírus pode estar bloqueando o app)."
+    return str(e) or e.__class__.__name__
+
+
+def inicia_job(jid, nome, func):
+    """Começa (ou reaproveita, se o navegador repetiu o pedido) uma tarefa em segundo plano."""
+    with TRAVA:
+        if jid in JOBS:
+            return
+        JOBS[jid] = {"estado": "rodando", "etapa": "", "t0": time.time()}
+        for velho in [k for k, v in JOBS.items() if time.time() - v["t0"] > 3600]:
+            JOBS.pop(velho, None)
+
+    def corre():
+        try:
+            res = func(lambda txt: JOBS[jid].update(etapa=txt))
+            JOBS[jid].update(estado="pronto", resultado=res)
+        except Exception as e:
+            registra_erro(nome, e)
+            JOBS[jid].update(estado="erro", erro=amigavel(e))
+    threading.Thread(target=corre, daemon=True).start()
+
+
+def termina_envio(up, tipo, etapa):
+    with TRAVA:
+        u = UPS.pop(up, None)
+    if not u:
+        raise RuntimeError("O envio do arquivo se perdeu. Mande de novo.")
+    final = os.path.join(TRAB, f"{up}.{u['ext']}")
+    os.replace(u["arq"], final)
+    if tipo == "video":
+        etapa("Lendo o vídeo…")
+        try:
+            return {"id": os.path.basename(final), **info_video(final)}
+        except Exception:
+            os.remove(final)
+            raise RuntimeError("Não consegui ler esse arquivo como vídeo.")
+    etapa("Lendo o arquivo…")
+    return recebe_foto(final) if tipo == "foto" else recebe_audio(final)
+
+
+def faz_previa(vid):
+    """Versão H.264 leve pra o navegador mostrar vídeos que ele não toca (ex.: HEVC do iPhone)."""
+    origem = os.path.join(TRAB, vid)
+    if not re.fullmatch(ID_OK, vid) or not os.path.exists(origem):
+        raise RuntimeError("Vídeo não encontrado, mande de novo.")
+    prev = origem + ".previa.mp4"
+    if not os.path.exists(prev):
+        tmp = prev + ".tmp.mp4"
+        roda([FFMPEG, "-y", "-v", "error", "-i", origem, "-vf", "scale=-2:'min(720,ih)'", *VIDEO, "-c:a", "aac",
+              "-movflags", "+faststart", tmp], timeout=600)
+        os.replace(tmp, prev)
+    return {"ok": True}
+
+
+def tarefa_zap(dados):
+    cod, d = zap("POST", "/enviar", dados)
+    if cod != 200:
+        raise RuntimeError(d.get("erro") or f"erro {cod}")
+    return d
+
+
+class Servidor(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        e = sys.exc_info()[1]
+        if isinstance(e, (ConnectionError, TimeoutError)):
+            return   # o navegador (ou um antivírus) cortou a conexão: o navegador repete sozinho
+        registra_erro("servidor", e)
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -521,8 +620,12 @@ class H(BaseHTTPRequestHandler):
         self.send_response(cod)
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(corpo)
+        try:
+            self.wfile.write(corpo)
+        except (ConnectionError, TimeoutError):
+            pass   # conexão cortada: o navegador pergunta de novo
 
     def host_ok(self):
         # só responde a quem chamou por localhost/127.0.0.1 (bloqueia "DNS rebinding" de sites maliciosos)
@@ -538,6 +641,14 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if not self.host_ok():
             return self.manda(403, {"erro": "proibido"})
+        if u.path == "/job":
+            jid = parse_qs(u.query).get("id", [""])[0]
+            j = JOBS.get(jid)
+            if not j:
+                return self.manda(404, {"erro": "Essa tarefa não existe mais (o app foi reiniciado?). Tente de novo."})
+            resp = {k: v for k, v in j.items() if k != "t0"}
+            resp["seg"] = round(time.time() - j["t0"])
+            return self.manda(200, resp)
         if u.path == "/zap/estado":
             cod, d = zap("GET", "/estado")
             return self.manda(200 if cod in (200, 503) else cod, d)
@@ -597,6 +708,43 @@ class H(BaseHTTPRequestHandler):
             return self.manda(403, {"erro": "proibido"})
         try:
             n = int(self.headers.get("Content-Length", 0))
+            q = parse_qs(u.query)
+            jid = q.get("job", [""])[0]
+            if u.path == "/parte":
+                up, i = q.get("up", [""])[0], int(q.get("i", ["-1"])[0])
+                ext = re.sub(r"[^a-z0-9]", "", q.get("ext", ["bin"])[0].lower())[:5] or "bin"
+                if not re.fullmatch(HEX32, up) or n > 16 << 20:
+                    raise RuntimeError("Pedaço inválido.")
+                corpo = self.rfile.read(n)
+                with TRAVA:
+                    st = UPS.setdefault(up, {"ext": ext, "prox": 0, "bytes": 0, "arq": os.path.join(TRAB, f"{up}.{ext}.parte")})
+                    if i == st["prox"]:
+                        if st["bytes"] + len(corpo) > 1_500_000_000:
+                            raise RuntimeError("Arquivo grande demais.")
+                        with open(st["arq"], "ab") as f:
+                            f.write(corpo)
+                        st["prox"] += 1
+                        st["bytes"] += len(corpo)
+                    elif i > st["prox"]:
+                        raise RuntimeError("Pedaço fora de ordem.")
+                    # i < prox: pedaço repetido (o navegador reenviou), já guardado
+                return self.manda(200, {"ok": True, "prox": st["prox"]})
+            if jid:
+                if not re.fullmatch(HEX32, jid):
+                    raise RuntimeError("Tarefa inválida.")
+                dados = json.loads(self.rfile.read(n) or b"{}")
+                func = {
+                    "/fim": lambda et: termina_envio(dados.get("up", ""), dados.get("tipo", ""), et),
+                    "/fazer": lambda et: fazer(dados, et),
+                    "/fazerFoto": lambda et: fazer_foto(dados, et),
+                    "/link": lambda et: baixa_link(dados.get("url", ""), et),
+                    "/zap/enviar": lambda et: tarefa_zap(dados),
+                    "/previa": lambda et: faz_previa(dados.get("id", "")),
+                }.get(u.path)
+                if not func:
+                    return self.manda(404, {"erro": "não achei"})
+                inicia_job(jid, u.path, func)
+                return self.manda(200, {"job": jid})
             if u.path == "/zap/enviar":
                 cod, d = zap("POST", "/enviar", json.loads(self.rfile.read(n)))
                 return self.manda(cod, d)
@@ -644,8 +792,11 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/fazer":
                 p = json.loads(self.rfile.read(n))
                 return self.manda(200, fazer(p))
+        except (ConnectionError, TimeoutError):
+            return   # conexão cortada: o navegador repete o pedido
         except Exception as e:
-            return self.manda(400, {"erro": str(e)})
+            registra_erro(u.path, e)
+            return self.manda(400, {"erro": amigavel(e)})
         self.manda(404, {"erro": "não achei"})
 
 
@@ -679,7 +830,7 @@ if __name__ == "__main__":
                 os._exit(0)
         import threading
         threading.Thread(target=vigia, daemon=True).start()
-    srv = ThreadingHTTPServer(("127.0.0.1", PORTA), H)
+    srv = Servidor(("127.0.0.1", PORTA), H)
     if os.environ.get("FIGURINHA_FECHA_JUNTO") != "1":
         print(f"Figurinhas rodando em http://localhost:{PORTA}")
         print("Pra parar: Ctrl+C")

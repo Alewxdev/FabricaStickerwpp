@@ -29,6 +29,17 @@ except Exception:
     pass
 if WIN:
     os.system("")  # liga as cores no terminal do Windows
+    # Clicar na janela preta liga a "seleção rápida" do Windows, que CONGELA quem tentar escrever
+    # nela (o app parece travado até apertar uma tecla). Desliga isso só nesta janela.
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        entrada = k32.GetStdHandle(-10)
+        modo = ctypes.c_uint32()
+        if k32.GetConsoleMode(entrada, ctypes.byref(modo)):
+            k32.SetConsoleMode(entrada, (modo.value | 0x0080) & ~0x0040)   # EXTENDED_FLAGS, sem QUICK_EDIT
+    except Exception:
+        pass
 
 
 def cor(c, t):
