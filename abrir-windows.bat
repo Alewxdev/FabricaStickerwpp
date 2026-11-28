@@ -6,6 +6,9 @@ cd /d "%~dp0"
 chcp 65001 >nul
 title Fabrica de Figurinhas
 
+rem Aberto de dentro do .zip? O Windows copia so este arquivo pra uma pasta temporaria.
+if not exist "%~dp0iniciar.py" goto dentro_do_zip
+
 set "PY=%~dp0.ferramentas\python\python.exe"
 if exist "%PY%" goto abrir
 
@@ -37,6 +40,23 @@ exit /b
 echo.
 echo Nao consegui baixar o Python. Confira a internet e abra de novo.
 echo (Precisa do Windows 10 ou 11.)
+pause
+exit /b 1
+
+:dentro_do_zip
+color 0E
+echo.
+echo  ============================================================
+echo    ATENCAO: voce abriu este arquivo DE DENTRO do .zip
+echo  ============================================================
+echo.
+echo   Assim nao funciona. Faca assim:
+echo.
+echo     1. Feche esta janela.
+echo     2. Na pasta do .zip, clique em "Extrair tudo" (la em cima)
+echo        e depois em "Extrair".
+echo     3. Na pasta que abrir, de dois cliques em abrir-windows.bat
+echo.
 pause
 exit /b 1
 

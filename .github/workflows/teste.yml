@@ -37,6 +37,17 @@ jobs:
         shell: cmd
         run: abrir-windows.bat --so-instalar --sim < NUL
 
+      - name: Aberto de dentro do .zip mostra o aviso (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/so-o-bat" && cp abrir-windows.bat "$RUNNER_TEMP/so-o-bat/"
+          set +e
+          SAIDA=$(cmd //c "$RUNNER_TEMP\so-o-bat\abrir-windows.bat" < /dev/null 2>&1); COD=$?
+          set -e
+          echo "$SAIDA"
+          [ "$COD" -ne 0 ] && echo "$SAIDA" | grep -q "DE DENTRO do .zip" && [ ! -d "$RUNNER_TEMP/so-o-bat/.ferramentas" ]
+
       - name: Teste das figurinhas e da segurança
         shell: bash
         run: |

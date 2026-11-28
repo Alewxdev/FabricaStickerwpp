@@ -4,6 +4,11 @@
 cd "$(dirname "$0")" || exit 1
 
 pausa() { [ -t 0 ] && read -rp "Aperte Enter pra fechar…" _; }
+if [ ! -f iniciar.py ]; then
+  echo "Parece que você abriu de dentro do .zip. Extraia primeiro (botão direito → Extrair aqui)"
+  echo "e rode o ./abrir-linux.sh de dentro da pasta extraída."
+  pausa; exit 1
+fi
 
 PY=".ferramentas/python/bin/python3"
 if [ ! -x "$PY" ]; then

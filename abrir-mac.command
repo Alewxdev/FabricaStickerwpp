@@ -2,6 +2,11 @@
 # Mac: clique duas vezes pra abrir a Fábrica de Figurinhas.
 # Na primeira vez ele baixa tudo sozinho (uns 2 a 5 minutos). Não precisa instalar nada antes.
 cd "$(dirname "$0")" || exit 1
+if [[ ! -f iniciar.py ]]; then
+  echo "Parece que você abriu de dentro do .zip. Descompacte primeiro (dois cliques no .zip)"
+  echo "e abra o abrir-mac.command de dentro da pasta FabricaStickerwpp-main."
+  [[ -t 0 ]] && read -k1 "?Aperte qualquer tecla pra fechar…"; exit 1
+fi
 
 PY=".ferramentas/python/bin/python3"
 if [[ ! -x $PY ]]; then
