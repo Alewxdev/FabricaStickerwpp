@@ -89,11 +89,15 @@ try:
 
     print("4) Ponte do WhatsApp (sem conectar)")
     zap = os.path.join(os.path.dirname(AQUI), "zap")
+    import glob
+    ferr = os.path.join(os.path.dirname(AQUI), ".ferramentas")
+    node = next(iter(glob.glob(os.path.join(ferr, "node-*", "bin", "node")) + glob.glob(os.path.join(ferr, "node-*", "node.exe"))),
+                None) or shutil.which("node")
     teste_js = ("const m = await import('./figurinha-som.mjs'); "
                 "if (typeof m.enviaFigurinhaComSom !== 'function') process.exit(1);")
-    r = subprocess.run(["node", "--input-type=module", "-e", teste_js], cwd=zap, capture_output=True, text=True)
+    r = subprocess.run([node, "--input-type=module", "-e", teste_js], cwd=zap, capture_output=True, text=True)
     confere(r.returncode == 0, "bibliotecas do WhatsApp carregam" + ("" if r.returncode == 0 else ": " + r.stderr[-300:]))
-    r = subprocess.run(["node", "enviar.mjs"], cwd=zap, capture_output=True, text=True, timeout=20,
+    r = subprocess.run([node, "enviar.mjs"], cwd=zap, capture_output=True, text=True, timeout=20,
                        env={**os.environ, "FIGURINHA_SEGREDO": ""})
     confere(r.returncode != 0, "ponte se recusa a rodar sem a senha do app")
 finally:

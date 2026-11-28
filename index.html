@@ -43,7 +43,10 @@ button:hover,.botao:hover{border-color:var(--verde)}
 button.ativo{background:var(--verde-esc);border-color:var(--verde)}
 button.grande{width:100%;justify-content:center;background:var(--verde);color:#062b15;border:none;font-weight:800;font-size:18px;padding:14px}
 button.grande:disabled{opacity:.5;cursor:wait}
-.seg{display:inline-flex;border:1px solid var(--linha);border-radius:10px;overflow:hidden}
+.seg{display:inline-flex;flex-wrap:wrap;max-width:100%;border:1px solid var(--linha);border-radius:10px;overflow:hidden}
+#efeito{display:grid;grid-template-columns:1fr 1fr;width:100%}
+#efeito button{justify-content:center}
+#velocidade button{padding:9px 12px}
 .seg button{border:none;border-radius:0}
 
 .barra{position:relative;height:54px;margin-top:6px;background:#0b100d;border-radius:10px;border:1px solid var(--linha);touch-action:none;cursor:pointer;overflow:visible}
@@ -75,9 +78,16 @@ input[type=text]:focus{outline:2px solid var(--verde);border-color:transparent}
 #zapAviso.mostra{display:flex}
 #zapAviso button{background:var(--verde);color:#062b15;border:none;font-weight:700}
 #zapCartao.destaca{outline:3px solid var(--amarelo);transition:outline .2s}
-#zapQrImg{width:240px;height:240px}
-.passos-qr{text-align:left;margin:10px auto 0;max-width:300px;padding-left:20px}
-.passos-qr li{margin:3px 0}
+#zapModal{background:var(--painel);color:var(--texto);border:1px solid var(--linha);border-radius:18px;padding:22px 24px;max-width:640px;width:calc(100% - 32px)}
+#zapModal::backdrop{background:rgba(0,0,0,.65)}
+#zapModal h2{margin:0 0 4px;font-size:22px}
+#zapModal .fechar{position:absolute;right:14px;top:14px;padding:4px 10px}
+.modal-grade{display:flex;gap:20px;align-items:center;flex-wrap:wrap;justify-content:center}
+#zapQrCaixa{width:264px;height:264px;background:#fff;border-radius:12px;display:flex;align-items:center;justify-content:center;color:#333;flex:none}
+#zapQrImg{width:252px;height:252px;display:none}
+.passos-qr{margin:0;padding-left:22px;font-size:16px;flex:1;min-width:220px}
+.passos-qr li{margin:7px 0}
+.modal-estado{font-weight:700;min-height:22px;margin:14px 0 6px}
 .dica{font-size:14px;color:var(--fraco);background:#111915;border-radius:10px;padding:10px 12px;margin-top:10px}
 .dica b{color:var(--texto)}
 #status{min-height:22px;margin-top:10px;font-size:14px;color:var(--fraco)}
@@ -265,21 +275,31 @@ button.gravando::before{content:"";width:10px;height:10px;border-radius:50%;back
 
       <div id="zapCartao" class="dica" style="margin-top:16px">
         <b>WhatsApp:</b> <span id="zapEstado">verificando…</span>
-        <div id="zapQr" style="display:none;text-align:center;margin-top:10px">
-          <img id="zapQrImg" alt="QR do WhatsApp" style="border-radius:8px;background:#fff;padding:6px">
-          <ol class="passos-qr">
-            <li>Abra o <b>WhatsApp</b> no celular</li>
-            <li>Toque em <b>⋮</b> (Android) ou <b>Configurações</b> (iPhone)</li>
-            <li>Toque em <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b></li>
-            <li>Aponte a câmera pra este QR</li>
-          </ol>
-          <small>O app só envia figurinhas pra você mesmo. Não lê suas conversas.</small>
-        </div>
+        <div id="zapConectarWrap" style="display:none;margin-top:8px"><button id="zapConectar">📱 Conectar WhatsApp</button></div>
         <div id="zapSairWrap" style="display:none;margin-top:8px"><button id="zapSair">Desconectar</button></div>
       </div>
     </aside>
   </div>
 </main>
+
+<dialog id="zapModal">
+  <button id="zapFechar" class="fechar" aria-label="Fechar">✕</button>
+  <h2 tabindex="-1" autofocus style="outline:none">Conectar seu WhatsApp</h2>
+  <p class="sub" style="margin:0 0 12px">Só precisa fazer isso uma vez neste computador.</p>
+  <div class="modal-grade">
+    <div id="zapQrCaixa"><img id="zapQrImg" alt="QR do WhatsApp"><span id="zapQrEspera"><span class="girando"></span>gerando o QR…</span></div>
+    <ol class="passos-qr">
+      <li>Abra o <b>WhatsApp</b> no celular</li>
+      <li>Toque em <b>⋮</b> (Android) ou em <b>Configurações</b> (iPhone)</li>
+      <li>Toque em <b>Aparelhos conectados</b></li>
+      <li>Toque em <b>Conectar um aparelho</b></li>
+      <li>Aponte a câmera do celular pra este QR</li>
+    </ol>
+  </div>
+  <p id="zapModalEstado" class="modal-estado"></p>
+  <small style="color:var(--fraco)">🔒 O app só envia figurinhas pra <b>você mesmo</b>. Ele não lê nem manda mensagens pra ninguém.</small>
+</dialog>
+
 
 <script>
 const $ = s => document.querySelector(s);
@@ -820,15 +840,27 @@ async function zapAtualiza() {
     const d = await (await fetch('/zap/estado')).json();
     const txt = {
       conectado: `✅ conectado (número final ${d.final}). As figurinhas chegam na conversa com você mesmo.`,
-      qr: '📱 escaneie o QR abaixo pra conectar.',
+      qr: '📱 não conectado.',
       conectando: '⏳ conectando…', deslogado: '⏳ gerando QR novo…',
       bloqueado: '⛔ o WhatsApp recusou a conexão. Não insista com esse número.',
       desligado: '⚪ desligado. Feche o app e abra de novo pelo atalho (abrir-windows / abrir-mac / abrir-linux).',
     }[d.estado] || ('⚠ ' + (d.msg || d.erro || d.estado));
     $('#zapEstado').textContent = txt;
-    $('#zapQr').style.display = d.estado === 'qr' ? '' : 'none';
-    if (d.qr) $('#zapQrImg').src = d.qr;
+    const temQr = d.estado === 'qr' && d.qr;
+    if (temQr && $('#zapQrImg').src !== d.qr) $('#zapQrImg').src = d.qr;
+    $('#zapQrImg').style.display = temQr ? 'block' : 'none';
+    $('#zapQrEspera').style.display = temQr ? 'none' : '';
     $('#zapSairWrap').style.display = d.estado === 'conectado' ? '' : 'none';
+    $('#zapConectarWrap').style.display = ['qr', 'conectando', 'deslogado'].includes(d.estado) ? '' : 'none';
+    const modal = $('#zapModal');
+    if (modal.open) {
+      $('#zapModalEstado').textContent = d.estado === 'conectado' ? '✅ Conectado! Pode fechar e mandar suas figurinhas.'
+        : d.estado === 'qr' ? '⏳ Esperando você escanear…' : txt;
+      if (d.estado === 'conectado' && !modal.dataset.fechando) {
+        modal.dataset.fechando = '1';
+        setTimeout(() => { modal.close(); delete modal.dataset.fechando; }, 2500);
+      }
+    }
     zapPronto = d.estado === 'conectado';
     $('#zapAviso').classList.toggle('mostra', ['qr', 'conectando', 'deslogado'].includes(d.estado));
     $('#enviarZap').disabled = !ultimo?.zap?.ogg;
@@ -837,11 +869,12 @@ async function zapAtualiza() {
 }
 zapAtualiza(); setInterval(zapAtualiza, 2500);
 function vaiProZap() {
-  const c = $('#zapCartao');
-  c.scrollIntoView({behavior: 'smooth', block: 'center'});
-  c.classList.add('destaca'); setTimeout(() => c.classList.remove('destaca'), 2500);
+  const modal = $('#zapModal');
+  if (!modal.open) modal.showModal();
+  zapAtualiza();
 }
-$('#zapIr').onclick = vaiProZap;
+$('#zapIr').onclick = $('#zapConectar').onclick = vaiProZap;
+$('#zapFechar').onclick = () => $('#zapModal').close();
 $('#zapSair').onclick = async () => {
   if (!confirm('Desconectar o WhatsApp deste computador?')) return;
   await fetch('/zap/sair', {method: 'POST'}); zapAtualiza();
