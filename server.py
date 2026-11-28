@@ -47,9 +47,13 @@ def run(cmd, **kw):
     No Windows o ffmpeg herdava esse cano e ficava esperando ler dele pra sempre.
     """
     kw.setdefault("stdin", subprocess.DEVNULL)
+    kw.setdefault("timeout", 600)   # nada pode deixar a tela girando pra sempre
     if cmd and os.path.basename(str(cmd[0])).lower().startswith("ffmpeg") and "-nostdin" not in cmd:
         cmd = [cmd[0], "-nostdin", *cmd[1:]]
-    return subprocess.run(cmd, **kw)
+    try:
+        return subprocess.run(cmd, **kw)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Demorou demais pra processar. Tente um arquivo/trecho menor ou feche e abra o app de novo.")
 
 
 def _acha_ffmpeg():
@@ -177,6 +181,61 @@ def filtro_video(p, info, fps):
     return f"[0:v]fps={fps},{base}[b];[b][1:v]overlay=0:0[v]" if fps else f"[0:v]{base}[b];[b][1:v]overlay=0:0[v]"
 
 
+def quadros_do_video(entrada, filtro, max_quadros):
+    """Tira os quadros (512x512 RGBA) direto pra memória, sem gravar imagens no disco."""
+    lado = 512 * 512 * 4
+    r = run([FFMPEG, "-v", "error", *entrada, "-filter_complex", filtro, "-map", "[v]", "-frames:v", str(max_quadros),
+             "-f", "rawvideo", "-pix_fmt", "rgba", "-"], capture_output=True, timeout=300)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or b"").decode("utf-8", "replace")[-800:] or "Falha ao ler o vídeo.")
+    dados = r.stdout
+    return [Image.frombytes("RGBA", (512, 512), dados[i:i + lado]) for i in range(0, len(dados) - lado + 1, lado)]
+
+
+# (pula quadros, qualidade) — do mais bonito pro mais leve
+DEGRAUS = [(1, 80), (1, 65), (1, 50), (1, 36), (2, 42), (2, 30), (3, 26), (4, 20), (5, 14)]
+
+
+def salva_webp(quadros, ms, destino):
+    """Grava a figurinha animada no maior capricho que caiba em 500 KB.
+
+    Em vez de codificar tudo várias vezes (lento em PC fraco), estima o tamanho com uma
+    amostra contínua no modo rápido e só codifica de verdade uma vez (às vezes duas).
+    Devolve (coube, quadros_por_segundo).
+    """
+    import io
+    estatica = len(quadros) <= 2
+    degraus = [(1, q) for q in (85, 70, 55, 40, 28)] if estatica else DEGRAUS
+    n = len(quadros)
+
+    def estima(passo, qual):
+        seq = quadros[::passo]
+        meio = max(0, len(seq) // 2 - 12)
+        amostra = seq[meio:meio + 24]
+        b = io.BytesIO()
+        amostra[0].save(b, "WEBP", save_all=True, append_images=amostra[1:], duration=ms * passo, loop=0, quality=qual, method=0)
+        return b.tell() / len(amostra) * len(seq) * 0.82   # o modo caprichado comprime ~18% a mais
+
+    inicio = 0
+    if not estatica:
+        # o tamanho só diminui de um degrau pro próximo: busca binária pelo primeiro que cabe
+        lo, hi = 0, len(degraus) - 1
+        while lo < hi:
+            meio = (lo + hi) // 2
+            if estima(*degraus[meio]) <= MAX_BYTES * 0.85:
+                hi = meio
+            else:
+                lo = meio + 1
+        inicio = lo
+    for passo, qual in degraus[inicio:]:
+        seq = quadros[::passo]
+        seq[0].save(destino, "WEBP", save_all=True, append_images=seq[1:], duration=ms * (passo if not estatica else 1),
+                    loop=0, quality=qual, method=4)
+        if os.path.getsize(destino) <= MAX_BYTES:
+            return True, round(1000 / (ms * passo))
+    return False, round(1000 / (ms * passo))
+
+
 def fazer(p):
     origem = os.path.join(TRAB, p["id"])
     if not re.fullmatch(r"[0-9a-f]{32}\.\w{1,5}", p["id"]) or not os.path.exists(origem):
@@ -226,22 +285,10 @@ def fazer(p):
 
         # 2) figurinha animada .webp (sem som), espremendo até caber em 500 KB
         webp = os.path.join(SAIDA, f"{nome}-figurinha.webp")
-        ok = False
-        # tira os quadros uma vez só (15 por segundo) e depois só pula quadros se precisar diminuir
-        roda([FFMPEG, "-y", "-v", "error", *entrada, "-filter_complex", filtro_video(p, info, 15),
-              "-map", "[v]", "-frames:v", str(int(MAX_DUR * 15)), os.path.join(tmp, "q%04d.png")])
-        todos = [Image.open(f).convert("RGBA") for f in sorted(glob.glob(os.path.join(tmp, "q*.png")))]
+        todos = quadros_do_video(entrada, filtro_video(p, info, 15), int(MAX_DUR * 15))
         if not todos:
             raise RuntimeError("Não saiu nenhum quadro desse trecho.")
-        for passo, qual in [(1, 60), (1, 40), (2, 45), (2, 30), (3, 25)]:
-            quadros = todos[::passo]
-            fps = 15 / passo
-            quadros[0].save(webp, "WEBP", save_all=True, append_images=quadros[1:], duration=round(1000 / fps),
-                            loop=0, quality=qual, method=3)
-            fps = round(fps)
-            if os.path.getsize(webp) <= MAX_BYTES:
-                ok = True
-                break
+        ok, fps = salva_webp(todos, round(1000 / 15), webp)
         tam = os.path.getsize(webp)
         return {
             "webp": "/saida/" + os.path.basename(webp), "mp4": "/saida/" + os.path.basename(mp4),
@@ -390,14 +437,7 @@ def fazer_foto(p):
                   "-map", "[v]", "-map", "1:a", "-t", f"{dur:.3f}", *VIDEO, "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", mp4])
 
         webp = os.path.join(SAIDA, f"{nome}-figurinha.webp")
-        ok = False
-        for passo, qual in [(1, 80), (1, 60), (2, 55), (2, 40), (3, 30)]:
-            qs = quadros[::passo] if len(quadros) > 2 else quadros
-            qs[0].save(webp, "WEBP", save_all=True, append_images=qs[1:], duration=ms * (passo if len(quadros) > 2 else 1),
-                       loop=0, quality=qual, method=4)
-            if os.path.getsize(webp) <= MAX_BYTES:
-                ok = True
-                break
+        ok, _ = salva_webp(quadros, ms, webp)
         return {
             "webp": "/saida/" + os.path.basename(webp), "mp4": "/saida/" + os.path.basename(mp4) if mp4 else None,
             "kbWebp": round(os.path.getsize(webp) / 1000), "kbMp4": round(os.path.getsize(mp4) / 1000) if mp4 else 0,

@@ -59,3 +59,11 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then PY=.ferramentas/python/python.exe; else PY=.ferramentas/python/bin/python3; fi
           "$PY" testes/teste_abrir.py
+
+      - name: Teste no navegador (como uma pessoa usa)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=.ferramentas/python/python.exe; else PY=.ferramentas/python/bin/python3; fi
+          "$PY" -m pip install -q --disable-pip-version-check playwright
+          if [ "$RUNNER_OS" = "Linux" ]; then "$PY" -m playwright install --with-deps chromium; else "$PY" -m playwright install chromium; fi
+          "$PY" testes/teste_navegador.py

@@ -53,6 +53,10 @@ def pergunta(t):
     return input(cor("33", t + " [S/n] ")).strip().lower() not in ("n", "nao", "não", "no")
 
 
+# pip aguentando internet instável e sem avisos que assustam (ex.: "yt-dlp.exe is not on PATH")
+PIP = ["--disable-pip-version-check", "--no-warn-script-location", "--retries", "10", "--timeout", "60", "--progress-bar", "on"]
+
+
 def roda(cmd, **kw):
     if os.environ.get("FIG_DETALHES") == "1":  # mostra os comandos (pra quem quer ver/depurar)
         print(cor("2", "  $ " + " ".join(cmd)))
@@ -107,15 +111,20 @@ def prepara_python():
                         roda(["sudo", "apt-get", "install", "-y", v]):
                     return prepara_python()
             falha("Não consegui criar o ambiente de Python (.venv). No Linux, instale o pacote python3-venv.")
-    subprocess.run([py, "-m", "pip", "install", "-q", "--upgrade", "pip"], capture_output=True)
-    if not roda([py, "-m", "pip", "install", "-q", "--disable-pip-version-check", "-r",
-                 os.path.join(PASTA, "requirements.txt")]):
-        falha("Falhou a instalação das bibliotecas de Python. Confira a internet e tente de novo.")
+    print("Baixando ~60 MB (com internet lenta pode levar alguns minutos; a barra mostra o andamento).")
+    if not roda([py, "-m", "pip", "install", *PIP, "-r", os.path.join(PASTA, "requirements.txt")]):
+        falha("A internet caiu ou ficou instável durante o download.\n"
+              "Feche esta janela e abra o app de novo: ele tenta outra vez (o que já baixou não baixa de novo).")
     # fotos HEIC do iPhone: opcional, se não tiver pra este computador, segue sem
-    if subprocess.run([py, "-m", "pip", "install", "-q", "pillow-heif"], capture_output=True).returncode == 0:
-        ok("suporte a fotos HEIC do iPhone")
+    try:
+        if subprocess.run([py, "-m", "pip", "install", *PIP, "pillow-heif"], capture_output=True, timeout=300).returncode == 0:
+            ok("suporte a fotos HEIC do iPhone")
+    except subprocess.TimeoutExpired:
+        pass
     with open(marca, "w") as f:
         f.write(assinatura)
+    with open(os.path.join(os.path.dirname(marca), ".yt-dlp-atualizado"), "w") as f:
+        f.write(time.ctime())   # acabou de instalar a versão mais nova: não precisa "atualizar" agora
     ok("bibliotecas de Python")
     return py
 
@@ -127,8 +136,8 @@ def atualiza_baixador(py):
         if os.path.exists(marca) and time.time() - os.path.getmtime(marca) < 7 * 86400:
             return
         print("Conferindo se o baixador do YouTube tem atualização…")
-        if subprocess.run([py, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--upgrade",
-                           "yt-dlp", "yt-dlp-ejs"], capture_output=True, timeout=180).returncode == 0:
+        if subprocess.run([py, "-m", "pip", "install", "-q", *PIP, "--upgrade", "yt-dlp", "yt-dlp-ejs"],
+                          capture_output=True, timeout=180).returncode == 0:
             with open(marca, "w") as f:
                 f.write(time.ctime())
     except Exception:
@@ -182,9 +191,17 @@ def baixa_node(py):
     destino = os.path.join(FERR, nome)
     h = hashlib.sha256()
     with abre(f"https://nodejs.org/dist/{v}/{nome}") as r, open(destino, "wb") as f:
+        total, feito, ultimo = int(r.headers.get("Content-Length") or 0), 0, -1
         while bloco := r.read(1 << 20):
             h.update(bloco)
             f.write(bloco)
+            feito += len(bloco)
+            if total:
+                pct = feito * 100 // total
+                if pct != ultimo:
+                    ultimo = pct
+                    print(f"\r  {'█' * (pct // 4)}{'░' * (25 - pct // 4)} {pct}%  ({feito // 1048576} de {total // 1048576} MB)", end="", flush=True)
+        print()
     if h.hexdigest() != esperado:
         os.remove(destino)
         falha("O download do Node veio corrompido (a assinatura não bate). Tente de novo.")
@@ -241,10 +258,11 @@ def prepara_zap(node):
     assinatura = hashlib.sha256(lock + node.encode()).hexdigest()
     if os.path.exists(marca) and open(marca).read() == assinatura and "--reinstalar" not in ARGS:
         return
-    titulo("Instalando a ponte do WhatsApp (só na primeira vez)…")
+    titulo("Instalando a ponte do WhatsApp (só na primeira vez, ~25 MB, pode levar 1 ou 2 minutos)…")
     env = {**os.environ, "PATH": os.path.dirname(node) + os.pathsep + os.environ["PATH"]}
-    if not roda(npm_cli(node) + ["ci", "--no-audit", "--no-fund", "--loglevel=error"], cwd=zap, env=env):
-        falha("Falhou a instalação da ponte do WhatsApp. Confira a internet e tente de novo.")
+    if not roda(npm_cli(node) + ["ci", "--no-audit", "--no-fund", "--loglevel=error", "--fetch-retries=6", "--fetch-retry-maxtimeout=120000", "--fetch-timeout=600000"], cwd=zap, env=env):
+        falha("A internet caiu ou ficou instável durante o download da ponte do WhatsApp.\n"
+              "Feche esta janela e abra o app de novo: ele tenta outra vez (o que já baixou não baixa de novo).")
     with open(marca, "w") as f:
         f.write(assinatura)
     ok("ponte do WhatsApp")
