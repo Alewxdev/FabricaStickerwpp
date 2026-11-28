@@ -14,42 +14,92 @@ from urllib.parse import urlparse, parse_qs
 
 from PIL import Image, ImageDraw, ImageFont
 
+try:  # fotos HEIC do iPhone (opcional)
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+    HEIC = True
+except Exception:
+    HEIC = False
+
 PASTA = os.path.dirname(os.path.abspath(__file__))
 TRAB = os.path.join(PASTA, "trabalho")      # vídeos enviados
 SAIDA = os.path.join(PASTA, "figurinhas")   # resultados
-PORTA = 8790
+PORTA = int(os.environ.get("FIGURINHA_PORTA", 8790))
+PORTA_ZAP = int(os.environ.get("FIGURINHA_PORTA_ZAP", 8791))
 MAX_DUR = 10.0         # WhatsApp: figurinha animada até 10 s
 MAX_BYTES = 500_000    # WhatsApp: figurinha animada até 500 KB
-FONTE = "/System/Library/Fonts/Supplemental/Impact.ttf"
+# fonte estilo meme: Impact (Mac/Windows) ou uma negrita comum no Linux
+FONTES = ["/System/Library/Fonts/Supplemental/Impact.ttf", "/Library/Fonts/Impact.ttf",
+          os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "impact.ttf"),
+          "/usr/share/fonts/truetype/msttcorefonts/Impact.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+          "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+          "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]
+FONTE = next((f for f in FONTES if os.path.exists(f)), None)
 
 os.makedirs(TRAB, exist_ok=True)
 os.makedirs(SAIDA, exist_ok=True)
 
 
+def _acha_ffmpeg():
+    """Usa o ffmpeg que vem com o app (pacote imageio-ffmpeg); se não tiver, o do sistema."""
+    if os.environ.get("FIGURINHA_FFMPEG"):
+        return os.environ["FIGURINHA_FFMPEG"]
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return shutil.which("ffmpeg") or "ffmpeg"
+
+
+FFMPEG = _acha_ffmpeg()
+
+
+def _codificador_video():
+    """libx264 quando existe (quase sempre); senão outro H.264 (ex.: ffmpeg-free do Fedora)."""
+    try:
+        lista = subprocess.run([FFMPEG, "-hide_banner", "-encoders"], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace").stdout
+    except OSError:
+        return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+    if " libx264 " in lista:
+        return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+    for nome in ("libopenh264", "h264_videotoolbox", "h264_mf"):
+        if f" {nome} " in lista:
+            return ["-c:v", nome, "-b:v", "2M"]
+    return ["-c:v", "mpeg4", "-q:v", "4"]
+
+
+VIDEO = _codificador_video()
+
+
 def roda(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise RuntimeError(r.stderr[-1500:])
     return r.stdout
 
 
 def info_video(caminho):
-    out = roda(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", caminho])
-    d = json.loads(out)
-    v = next((s for s in d["streams"] if s["codec_type"] == "video"), None)
+    """Lê tamanho, duração, rotação e se tem som, pela própria saída do ffmpeg (não precisa de ffprobe)."""
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", caminho], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    txt = r.stderr
+    v = None
+    for linha in txt.splitlines():
+        if re.search(r"Stream #\d+:\d+.*?: Video:", linha) and "attached pic" not in linha:
+            v = re.search(r"\b(\d{2,5})x(\d{2,5})\b", linha)
+            if v:
+                break
     if not v:
         raise RuntimeError("Esse arquivo não tem vídeo.")
-    w, h = int(v["width"]), int(v["height"])
-    rot = 0
-    for sd in v.get("side_data_list", []):
-        if "rotation" in sd:
-            rot = int(sd["rotation"])
-    if "rotate" in v.get("tags", {}):
-        rot = int(v["tags"]["rotate"])
-    if abs(rot) % 180 == 90:
+    w, h = int(v.group(1)), int(v.group(2))
+    rot = re.search(r"rotation of (-?[\d.]+) degrees", txt) or re.search(r"\brotate\s*:\s*(-?\d+)", txt)
+    if rot and abs(round(float(rot.group(1)))) % 180 == 90:
         w, h = h, w
-    tem_audio = any(s["codec_type"] == "audio" for s in d["streams"])
-    return {"w": w, "h": h, "dur": float(d["format"].get("duration", 0)), "audio": tem_audio}
+    d = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", txt)
+    dur = int(d.group(1)) * 3600 + int(d.group(2)) * 60 + float(d.group(3)) if d else 0.0
+    tem_audio = re.search(r"Stream #\d+:\d+.*?: Audio:", txt) is not None
+    return {"w": w, "h": h, "dur": dur, "audio": tem_audio}
 
 
 def png_texto(texto, posicao, caminho):
@@ -63,7 +113,7 @@ def png_texto(texto, posicao, caminho):
     while tam > 20:
         try:
             fonte = ImageFont.truetype(FONTE, tam)
-        except OSError:
+        except (OSError, TypeError, AttributeError):
             fonte = ImageFont.load_default(size=tam)
         # quebra em linhas que caibam em 480 px
         linhas, atual = [], ""
@@ -135,7 +185,7 @@ def fazer(p):
         filtro = filtro_video(p, info, None) + ";[v]format=yuv420p[vo]"
         if p["modo"] == "inteiro":  # mp4 não tem transparência: fundo preto
             filtro = filtro.replace("color=black@0", "color=black")
-        cmd = ["ffmpeg", "-y", "-v", "error", *entrada, "-filter_complex", filtro, "-map", "[vo]"]
+        cmd = [FFMPEG, "-y", "-v", "error", *entrada, "-filter_complex", filtro, "-map", "[vo]"]
         afiltro = []
         if info["audio"]:
             if vel != 1:
@@ -146,7 +196,7 @@ def fazer(p):
                     afiltro.append("atempo=0.5"); v /= 0.5
                 afiltro.append(f"atempo={v:.4f}")
             cmd += ["-map", "0:a:0"] + (["-af", ",".join(afiltro)] if afiltro else []) + ["-c:a", "aac", "-b:a", "128k"]
-        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", mp4]
+        cmd += [*VIDEO, "-movflags", "+faststart", mp4]
         roda(cmd)
 
         # 1b) som da figurinha: Ogg/Opus mono 48 kHz (o formato que o WhatsApp usa), com fade nas pontas
@@ -155,7 +205,7 @@ def fazer(p):
             ogg = os.path.join(SAIDA, f"{nome}-som.ogg")
             dur_final = dur_orig / vel
             af = (afiltro + [f"afade=t=in:d=0.02", f"afade=t=out:st={max(0, dur_final - 0.12):.3f}:d=0.12"])
-            roda(["ffmpeg", "-y", "-v", "error", "-ss", f"{ini:.3f}", "-t", f"{dur_orig:.3f}", "-i", origem,
+            roda([FFMPEG, "-y", "-v", "error", "-ss", f"{ini:.3f}", "-t", f"{dur_orig:.3f}", "-i", origem,
                   "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "48000", "-af", ",".join(af),
                   "-c:a", "libopus", "-b:a", "64k", "-application", "audio", "-map_metadata", "-1", "-f", "ogg", ogg])
 
@@ -163,7 +213,7 @@ def fazer(p):
         webp = os.path.join(SAIDA, f"{nome}-figurinha.webp")
         ok = False
         # tira os quadros uma vez só (15 por segundo) e depois só pula quadros se precisar diminuir
-        roda(["ffmpeg", "-y", "-v", "error", *entrada, "-filter_complex", filtro_video(p, info, 15),
+        roda([FFMPEG, "-y", "-v", "error", *entrada, "-filter_complex", filtro_video(p, info, 15),
               "-map", "[v]", "-frames:v", str(int(MAX_DUR * 15)), os.path.join(tmp, "q%04d.png")])
         todos = [Image.open(f).convert("RGBA") for f in sorted(glob.glob(os.path.join(tmp, "q*.png")))]
         if not todos:
@@ -194,9 +244,9 @@ ID_OK = r"[0-9a-f]{32}\.\w{1,5}"
 
 
 def recebe_foto(caminho):
-    """Abre a foto (HEIC do iPhone vira PNG pelo sips do Mac), deita na posição certa e guarda como PNG."""
+    """Abre a foto (inclusive HEIC do iPhone), deita na posição certa e guarda como PNG."""
     from PIL import ImageOps
-    if caminho.lower().endswith((".heic", ".heif")):
+    if caminho.lower().endswith((".heic", ".heif")) and not HEIC and sys.platform == "darwin":
         png = caminho + ".png"
         r = subprocess.run(["sips", "-s", "format", "png", caminho, "--out", png], capture_output=True)
         if r.returncode != 0:
@@ -204,8 +254,11 @@ def recebe_foto(caminho):
         os.remove(caminho)
         caminho = png
     try:
-        img = ImageOps.exif_transpose(Image.open(caminho)).convert("RGBA")
+        with Image.open(caminho) as im:
+            img = ImageOps.exif_transpose(im).convert("RGBA")
     except Exception:
+        if caminho.lower().endswith((".heic", ".heif")):
+            raise RuntimeError("Não consegui abrir essa foto HEIC. Exporte como JPG e tente de novo.")
         raise RuntimeError("Não consegui ler esse arquivo como foto.")
     finally:
         os.remove(caminho)
@@ -218,7 +271,7 @@ def recebe_foto(caminho):
 def recebe_audio(caminho):
     """Lê o áudio (ou o som de um vídeo), faz uma cópia que qualquer navegador toca e o desenho da onda."""
     import array
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", caminho, "-map", "0:a:0", "-ac", "1", "-ar", "4000",
+    r = subprocess.run([FFMPEG, "-v", "error", "-i", caminho, "-map", "0:a:0", "-ac", "1", "-ar", "4000",
                         "-f", "s16le", "-"], capture_output=True)
     if r.returncode != 0 or not r.stdout:
         os.remove(caminho)
@@ -229,7 +282,7 @@ def recebe_audio(caminho):
     passo = max(1, len(amostras) // n)
     picos = [max(1, max(map(abs, amostras[i:i + passo]))) for i in range(0, len(amostras), passo)][:n]
     topo = max(picos) or 1
-    roda(["ffmpeg", "-y", "-v", "error", "-i", caminho, "-map", "0:a:0", "-vn", "-c:a", "aac", "-b:a", "128k",
+    roda([FFMPEG, "-y", "-v", "error", "-i", caminho, "-map", "0:a:0", "-vn", "-c:a", "aac", "-b:a", "128k",
           "-movflags", "+faststart", caminho + ".ouvir.m4a"])
     return {"id": os.path.basename(caminho), "dur": dur, "onda": [round(p / topo, 3) for p in picos]}
 
@@ -307,7 +360,7 @@ def fazer_foto(p):
             if dur <= 0.1:
                 raise RuntimeError("Trecho de áudio muito curto.")
             ogg = os.path.join(SAIDA, f"{nome}-som.ogg")
-            roda(["ffmpeg", "-y", "-v", "error", "-ss", f"{ini:.3f}", "-t", f"{dur:.3f}", "-i", origem,
+            roda([FFMPEG, "-y", "-v", "error", "-ss", f"{ini:.3f}", "-t", f"{dur:.3f}", "-i", origem,
                   "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "48000",
                   "-af", f"afade=t=in:d=0.02,afade=t=out:st={max(0, dur - 0.12):.3f}:d=0.12",
                   "-c:a", "libopus", "-b:a", "64k", "-application", "audio", "-map_metadata", "-1", "-f", "ogg", ogg])
@@ -316,11 +369,10 @@ def fazer_foto(p):
             for i, q in enumerate(quadros):
                 q.save(os.path.join(tmp, f"q{i:04d}.png"))
             mp4 = os.path.join(SAIDA, f"{nome}-video.mp4")
-            roda(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", f"{1000 / ms:.4f}",
+            roda([FFMPEG, "-y", "-v", "error", "-loop", "1", "-framerate", f"{1000 / ms:.4f}",
                   "-i", os.path.join(tmp, "q%04d.png"), "-i", ogg,
                   "-filter_complex", "color=black:s=512x512:r=30[f];[0:v]fps=30[q];[f][q]overlay=0:0,format=yuv420p[v]",
-                  "-map", "[v]", "-map", "1:a", "-t", f"{dur:.3f}", "-c:v", "libx264", "-preset", "veryfast",
-                  "-crf", "23", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", mp4])
+                  "-map", "[v]", "-map", "1:a", "-t", f"{dur:.3f}", *VIDEO, "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", mp4])
 
         webp = os.path.join(SAIDA, f"{nome}-figurinha.webp")
         ok = False
@@ -364,15 +416,15 @@ def baixa_link(url):
     url = p.geturl()
     vid = f"{uuid.uuid4().hex}.mp4"
     destino = os.path.join(TRAB, vid)
-    ytdlp = os.path.join(PASTA, ".venv", "bin", "yt-dlp")
-    node = shutil.which("node") or next(iter(sorted(glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/node")))[-1:]), None)
-    cmd = [ytdlp, "--no-playlist", "--no-progress", "--no-warnings", "--max-filesize", "800M",
+    node = shutil.which("node") or next(iter(glob.glob(os.path.join(PASTA, ".ferramentas", "node*", "bin", "node"))
+                                             + glob.glob(os.path.join(PASTA, ".ferramentas", "node*", "node.exe"))), None) or next(iter(sorted(glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/node")))[-1:]), None)
+    cmd = [sys.executable, "-m", "yt_dlp", "--ffmpeg-location", FFMPEG, "--no-playlist", "--no-progress", "--no-warnings", "--max-filesize", "800M",
            "-f", "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/b[height<=720][vcodec^=avc1]/bv*[height<=720]+ba/b[height<=720]/b",
            "--merge-output-format", "mp4", "--remux-video", "mp4", "--print", "after_move:title",
            "-o", destino, url]
     if node and os.path.exists(node):
-        cmd[1:1] = ["--js-runtimes", f"node:{node}"]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        cmd[3:3] = ["--js-runtimes", f"node:{node}"]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
     if r.returncode != 0 or not os.path.exists(destino):
         erro = (r.stderr.strip().splitlines() or ["erro desconhecido"])[-1]
         if "Private video" in erro or "Sign in" in erro:
@@ -380,7 +432,7 @@ def baixa_link(url):
         raise RuntimeError("Não consegui baixar: " + erro[-300:])
     # o arquivo que o yt-dlp junta às vezes não toca no Safari: reorganiza num MP4 comum (sem reconverter)
     arrumado = destino + ".tmp.mp4"
-    if subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", destino, "-c", "copy", "-movflags", "+faststart",
+    if subprocess.run([FFMPEG, "-v", "error", "-y", "-i", destino, "-c", "copy", "-movflags", "+faststart",
                        "-brand", "mp42", arrumado]).returncode == 0:
         os.replace(arrumado, destino)
     info = info_video(destino)
@@ -392,7 +444,7 @@ def zap(metodo, caminho, dados=None):
     """Fala com a ponte do WhatsApp (zap/enviar.mjs) em 127.0.0.1:8791."""
     import urllib.request, urllib.error
     segredo = os.environ.get("FIGURINHA_SEGREDO", "")
-    req = urllib.request.Request(f"http://127.0.0.1:8791{caminho}", method=metodo,
+    req = urllib.request.Request(f"http://127.0.0.1:{PORTA_ZAP}{caminho}", method=metodo,
                                  data=json.dumps(dados).encode() if dados is not None else None,
                                  headers={"X-Figurinha": segredo, "Content-Type": "application/json"})
     try:
@@ -455,8 +507,8 @@ class H(BaseHTTPRequestHandler):
             if re.fullmatch(r"[0-9a-f]{32}\.\w{1,5}", vid) and os.path.exists(origem):
                 prev = origem + ".previa.mp4"
                 if not os.path.exists(prev):
-                    roda(["ffmpeg", "-y", "-v", "error", "-i", origem, "-vf", "scale=-2:'min(720,ih)'",
-                          "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-c:a", "aac",
+                    roda([FFMPEG, "-y", "-v", "error", "-i", origem, "-vf", "scale=-2:'min(720,ih)'",
+                          *VIDEO, "-c:a", "aac",
                           "-movflags", "+faststart", prev])
                 corpo = open(prev, "rb").read()
                 return self.manda(200, corpo, "video/mp4")
@@ -554,8 +606,24 @@ def ip_local():
 if __name__ == "__main__":
     # limpa vídeos enviados com mais de 1 dia
     for f in glob.glob(os.path.join(TRAB, "*")):
-        if time.time() - os.path.getmtime(f) > 86400:
-            os.remove(f)
+        try:
+            if time.time() - os.path.getmtime(f) > 86400:
+                os.remove(f)
+        except OSError:
+            pass
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    if os.environ.get("FIGURINHA_FECHA_JUNTO") == "1":
+        # aberto pelo iniciar.py: quando ele fecha, o "cano" de entrada fecha e o app fecha junto
+        def vigia():
+            try:
+                sys.stdin.buffer.read()
+            finally:
+                os._exit(0)
+        import threading
+        threading.Thread(target=vigia, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", PORTA), H)
     print(f"Figurinhas rodando em http://localhost:{PORTA}")
     print("Pra parar: Ctrl+C")

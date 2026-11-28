@@ -18,3 +18,6 @@ __pycache__/
 .DS_Store
 .env
 *.log
+
+# Node baixado pelo iniciar.py
+.ferramentas/

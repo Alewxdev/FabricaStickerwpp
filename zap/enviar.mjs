@@ -22,7 +22,7 @@ import { enviaFigurinhaComSom } from './figurinha-som.mjs';
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const SESSAO = path.join(AQUI, 'sessao');
 const SAIDA = path.resolve(AQUI, '..', 'figurinhas');
-const PORTA = 8791;
+const PORTA = Number(process.env.FIGURINHA_PORTA_ZAP) || 8791;
 const SEGREDO = process.env.FIGURINHA_SEGREDO || '';
 if (SEGREDO.length < 16) {
   console.error('Rode pelo abrir.command (falta o FIGURINHA_SEGREDO).');
@@ -131,5 +131,15 @@ const servidor = http.createServer(async (req, res) => {
 });
 
 process.on('unhandledRejection', e => log('Erro não tratado:', e?.message || e));
+// aberta pelo iniciar.py: quando o app fecha (o "cano" de entrada fecha), a ponte fecha junto
+if (process.env.FIGURINHA_FECHA_JUNTO === '1') {
+  process.stdin.on('end', () => process.exit(0));
+  process.stdin.on('error', () => process.exit(0));
+  process.stdin.resume();
+}
+servidor.on('error', e => {
+  log(e.code === 'EADDRINUSE' ? `A porta ${PORTA} já está em uso (outra cópia aberta?).` : 'Erro: ' + e.message);
+  process.exit(1);
+});
 servidor.listen(PORTA, '127.0.0.1', () => log(`Ponte do WhatsApp em 127.0.0.1:${PORTA}`));
 await conecta();

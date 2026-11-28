@@ -1,0 +1,50 @@
+name: Teste (Windows, Mac e Linux)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  teste:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest, ubuntu-24.04-arm]
+    env:
+      PYTHONIOENCODING: utf-8
+      FIG_NODE_PORTATIL: "1"   # testa também o download do Node, como num PC sem Node
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar pelo atalho (Linux)
+        if: runner.os == 'Linux'
+        run: bash abrir-linux.sh --so-instalar --sim
+
+      - name: Instalar pelo atalho (Mac)
+        if: runner.os == 'macOS'
+        run: zsh abrir-mac.command --so-instalar --sim
+
+      - name: Instalar pelo atalho (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: abrir-windows.bat --so-instalar --sim < NUL
+
+      - name: Teste das figurinhas e da segurança
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=.ferramentas/python/python.exe; else PY=.ferramentas/python/bin/python3; fi
+          "$PY" testes/teste_rapido.py
+
+      - name: Teste abrindo o app de verdade
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=.ferramentas/python/python.exe; else PY=.ferramentas/python/bin/python3; fi
+          "$PY" testes/teste_abrir.py

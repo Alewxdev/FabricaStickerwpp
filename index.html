@@ -71,6 +71,13 @@ input[type=text]:focus{outline:2px solid var(--verde);border-color:transparent}
 .bolha video{width:200px;height:200px;border-radius:8px;background:#000}
 .bolha .nome{font-weight:700}
 .bolha small{color:var(--fraco);text-align:center}
+#zapAviso{display:none;align-items:center;gap:12px;flex-wrap:wrap;background:#122a1c;border:1px solid var(--verde-esc);border-radius:12px;padding:10px 14px;margin:0 0 18px;font-size:15px}
+#zapAviso.mostra{display:flex}
+#zapAviso button{background:var(--verde);color:#062b15;border:none;font-weight:700}
+#zapCartao.destaca{outline:3px solid var(--amarelo);transition:outline .2s}
+#zapQrImg{width:240px;height:240px}
+.passos-qr{text-align:left;margin:10px auto 0;max-width:300px;padding-left:20px}
+.passos-qr li{margin:3px 0}
 .dica{font-size:14px;color:var(--fraco);background:#111915;border-radius:10px;padding:10px 12px;margin-top:10px}
 .dica b{color:var(--texto)}
 #status{min-height:22px;margin-top:10px;font-size:14px;color:var(--fraco)}
@@ -100,6 +107,7 @@ button.gravando::before{content:"";width:10px;height:10px;border-radius:50%;back
 <main>
   <h1>Fábrica de <span>Figurinhas</span></h1>
   <p class="sub">Manda um vídeo, ou uma foto + um áudio, e sai figurinha animada com som pro WhatsApp.</p>
+  <div id="zapAviso"><span>📱 <b>Pra mandar as figurinhas pro seu WhatsApp</b>, conecte ele uma vez (igual ao WhatsApp Web).</span><button id="zapIr">Conectar WhatsApp</button></div>
 
   <div class="grade">
     <section class="painel">
@@ -258,8 +266,14 @@ button.gravando::before{content:"";width:10px;height:10px;border-radius:50%;back
       <div id="zapCartao" class="dica" style="margin-top:16px">
         <b>WhatsApp:</b> <span id="zapEstado">verificando…</span>
         <div id="zapQr" style="display:none;text-align:center;margin-top:10px">
-          <img id="zapQrImg" alt="QR do WhatsApp" style="width:220px;height:220px;border-radius:8px;background:#fff;padding:6px"><br>
-          <small>No celular: WhatsApp → Configurações → <b>Aparelhos conectados</b> → Conectar um aparelho → escaneie.</small>
+          <img id="zapQrImg" alt="QR do WhatsApp" style="border-radius:8px;background:#fff;padding:6px">
+          <ol class="passos-qr">
+            <li>Abra o <b>WhatsApp</b> no celular</li>
+            <li>Toque em <b>⋮</b> (Android) ou <b>Configurações</b> (iPhone)</li>
+            <li>Toque em <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b></li>
+            <li>Aponte a câmera pra este QR</li>
+          </ol>
+          <small>O app só envia figurinhas pra você mesmo. Não lê suas conversas.</small>
         </div>
         <div id="zapSairWrap" style="display:none;margin-top:8px"><button id="zapSair">Desconectar</button></div>
       </div>
@@ -805,37 +819,45 @@ async function zapAtualiza() {
   try {
     const d = await (await fetch('/zap/estado')).json();
     const txt = {
-      conectado: `✅ conectado (número final ${d.final}). A figurinha vai pro seu chat "Eu".`,
+      conectado: `✅ conectado (número final ${d.final}). As figurinhas chegam na conversa com você mesmo.`,
       qr: '📱 escaneie o QR abaixo pra conectar.',
       conectando: '⏳ conectando…', deslogado: '⏳ gerando QR novo…',
       bloqueado: '⛔ o WhatsApp recusou a conexão. Não insista com esse número.',
-      desligado: '⚪ desligado. Rode o instalar.command uma vez e abra pelo abrir.command.',
+      desligado: '⚪ desligado. Feche o app e abra de novo pelo atalho (abrir-windows / abrir-mac / abrir-linux).',
     }[d.estado] || ('⚠ ' + (d.msg || d.erro || d.estado));
     $('#zapEstado').textContent = txt;
     $('#zapQr').style.display = d.estado === 'qr' ? '' : 'none';
     if (d.qr) $('#zapQrImg').src = d.qr;
     $('#zapSairWrap').style.display = d.estado === 'conectado' ? '' : 'none';
     zapPronto = d.estado === 'conectado';
-    $('#enviarZap').disabled = !zapPronto || !ultimo?.zap?.ogg;
-    $('#enviarZap').title = !zapPronto ? 'Conecte o WhatsApp primeiro (aqui embaixo)' : '';
+    $('#zapAviso').classList.toggle('mostra', ['qr', 'conectando', 'deslogado'].includes(d.estado));
+    $('#enviarZap').disabled = !ultimo?.zap?.ogg;
+    $('#enviarZap').textContent = zapPronto ? '🔊 Mandar COM SOM pro meu WhatsApp' : '📱 Conectar o WhatsApp pra mandar';
   } catch { $('#zapEstado').textContent = '⚪ app fora do ar'; }
 }
 zapAtualiza(); setInterval(zapAtualiza, 2500);
+function vaiProZap() {
+  const c = $('#zapCartao');
+  c.scrollIntoView({behavior: 'smooth', block: 'center'});
+  c.classList.add('destaca'); setTimeout(() => c.classList.remove('destaca'), 2500);
+}
+$('#zapIr').onclick = vaiProZap;
 $('#zapSair').onclick = async () => {
-  if (!confirm('Desconectar o WhatsApp deste Mac?')) return;
+  if (!confirm('Desconectar o WhatsApp deste computador?')) return;
   await fetch('/zap/sair', {method: 'POST'}); zapAtualiza();
 };
 $('#enviarZap').onclick = async () => {
   if (!ultimo?.zap?.ogg) return;
+  if (!zapPronto) return vaiProZap();
   const b = $('#enviarZap'); b.disabled = true;
   $('#zapEnvio').innerHTML = '<span class="girando"></span>Enviando…';
   try {
     const r = await fetch('/zap/enviar', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(ultimo.zap)});
     const d = await r.json();
     if (!r.ok) throw new Error(d.erro);
-    $('#zapEnvio').textContent = '✅ Enviada! Abre o chat "Eu" no WhatsApp.';
+    $('#zapEnvio').innerHTML = '✅ Enviada! No celular, abra a conversa <b>com você mesmo</b> (seu nome, "Você" ou "Eu"), toque na figurinha → <b>Adicionar aos favoritos</b>.';
   } catch (e) { $('#zapEnvio').textContent = '❌ ' + e.message; }
-  finally { b.disabled = !zapPronto; }
+  finally { b.disabled = false; }
 };
 
 // ---------- fazer ----------
@@ -865,7 +887,7 @@ $('#fazer').onclick = async () => {
     } else $('#rMp4').removeAttribute('src');
     ultimo = d;
     $('#zapEnvio').textContent = d.zap.ogg ? '' : ehFoto ? 'Sem áudio escolhido, então não dá pra mandar com som (baixe o .webp).' : 'Esse vídeo não tem som, então não dá pra mandar com som.';
-    $('#enviarZap').disabled = !zapPronto || !d.zap.ogg;
+    $('#enviarZap').disabled = !d.zap.ogg;
     $('#resultado').style.display = 'block';
     status(d.cabe ? '✅ Pronto!' : '⚠ Ficou pesada demais pro WhatsApp. Diminua o trecho e tente de novo.', !d.cabe);
     if (window.innerWidth < 860) $('#resultado').scrollIntoView({behavior: 'smooth'});
