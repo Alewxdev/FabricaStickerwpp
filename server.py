@@ -40,6 +40,18 @@ os.makedirs(TRAB, exist_ok=True)
 os.makedirs(SAIDA, exist_ok=True)
 
 
+def run(cmd, **kw):
+    """subprocess.run que nunca herda a entrada do app.
+
+    Aberto pelo iniciar.py, o servidor recebe um "cano" de entrada (pra fechar junto).
+    No Windows o ffmpeg herdava esse cano e ficava esperando ler dele pra sempre.
+    """
+    kw.setdefault("stdin", subprocess.DEVNULL)
+    if cmd and os.path.basename(str(cmd[0])).lower().startswith("ffmpeg") and "-nostdin" not in cmd:
+        cmd = [cmd[0], "-nostdin", *cmd[1:]]
+    return subprocess.run(cmd, **kw)
+
+
 def _acha_ffmpeg():
     """Usa o ffmpeg que vem com o app (pacote imageio-ffmpeg); se não tiver, o do sistema."""
     if os.environ.get("FIGURINHA_FFMPEG"):
@@ -57,7 +69,7 @@ FFMPEG = _acha_ffmpeg()
 def _codificador_video():
     """libx264 quando existe (quase sempre); senão outro H.264 (ex.: ffmpeg-free do Fedora)."""
     try:
-        lista = subprocess.run([FFMPEG, "-hide_banner", "-encoders"], capture_output=True, text=True,
+        lista = run([FFMPEG, "-hide_banner", "-encoders"], capture_output=True, text=True,
                                encoding="utf-8", errors="replace").stdout
     except OSError:
         return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
@@ -72,8 +84,11 @@ def _codificador_video():
 VIDEO = _codificador_video()
 
 
-def roda(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+def roda(cmd, timeout=300):
+    try:
+        r = run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Demorou demais pra processar. Tente um trecho menor ou feche e abra o app de novo.")
     if r.returncode != 0:
         raise RuntimeError(r.stderr[-1500:])
     return r.stdout
@@ -81,7 +96,7 @@ def roda(cmd):
 
 def info_video(caminho):
     """Lê tamanho, duração, rotação e se tem som, pela própria saída do ffmpeg (não precisa de ffprobe)."""
-    r = subprocess.run([FFMPEG, "-hide_banner", "-i", caminho], capture_output=True, text=True,
+    r = run([FFMPEG, "-hide_banner", "-i", caminho], capture_output=True, text=True,
                        encoding="utf-8", errors="replace")
     txt = r.stderr
     v = None
@@ -248,7 +263,7 @@ def recebe_foto(caminho):
     from PIL import ImageOps
     if caminho.lower().endswith((".heic", ".heif")) and not HEIC and sys.platform == "darwin":
         png = caminho + ".png"
-        r = subprocess.run(["sips", "-s", "format", "png", caminho, "--out", png], capture_output=True)
+        r = run(["sips", "-s", "format", "png", caminho, "--out", png], capture_output=True)
         if r.returncode != 0:
             raise RuntimeError("Não consegui ler essa foto HEIC.")
         os.remove(caminho)
@@ -271,7 +286,7 @@ def recebe_foto(caminho):
 def recebe_audio(caminho):
     """Lê o áudio (ou o som de um vídeo), faz uma cópia que qualquer navegador toca e o desenho da onda."""
     import array
-    r = subprocess.run([FFMPEG, "-v", "error", "-i", caminho, "-map", "0:a:0", "-ac", "1", "-ar", "4000",
+    r = run([FFMPEG, "-v", "error", "-i", caminho, "-map", "0:a:0", "-ac", "1", "-ar", "4000",
                         "-f", "s16le", "-"], capture_output=True)
     if r.returncode != 0 or not r.stdout:
         os.remove(caminho)
@@ -424,7 +439,7 @@ def baixa_link(url):
            "-o", destino, url]
     if node and os.path.exists(node):
         cmd[3:3] = ["--js-runtimes", f"node:{node}"]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+    r = run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
     if r.returncode != 0 or not os.path.exists(destino):
         erro = (r.stderr.strip().splitlines() or ["erro desconhecido"])[-1]
         if "Private video" in erro or "Sign in" in erro:
@@ -432,7 +447,7 @@ def baixa_link(url):
         raise RuntimeError("Não consegui baixar: " + erro[-300:])
     # o arquivo que o yt-dlp junta às vezes não toca no Safari: reorganiza num MP4 comum (sem reconverter)
     arrumado = destino + ".tmp.mp4"
-    if subprocess.run([FFMPEG, "-v", "error", "-y", "-i", destino, "-c", "copy", "-movflags", "+faststart",
+    if run([FFMPEG, "-v", "error", "-y", "-i", destino, "-c", "copy", "-movflags", "+faststart",
                        "-brand", "mp42", arrumado]).returncode == 0:
         os.replace(arrumado, destino)
     info = info_video(destino)
