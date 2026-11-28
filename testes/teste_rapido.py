@@ -33,7 +33,7 @@ server.TRAB = os.path.join(tmp, "trabalho")
 server.SAIDA = os.path.join(tmp, "figurinhas")
 os.makedirs(server.TRAB)
 os.makedirs(server.SAIDA)
-ff = ["ffmpeg", "-v", "error", "-y"]
+ff = [server.FFMPEG, "-v", "error", "-y"]
 
 try:
     print("1) Vídeo → figurinha")
